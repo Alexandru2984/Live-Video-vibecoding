@@ -1,5 +1,7 @@
 import secrets
 
+from django.utils.cache import patch_cache_control, patch_vary_headers
+
 
 class ContentSecurityPolicyMiddleware:
     """Attach a per-request CSP nonce and emit a Content-Security-Policy header.
@@ -25,6 +27,10 @@ class ContentSecurityPolicyMiddleware:
             'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
         )
         response.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
+        if getattr(request, 'user', None) and request.user.is_authenticated:
+            # Authenticated lobby/API responses can include private rooms and TURN credentials.
+            patch_cache_control(response, private=True, no_store=True, max_age=0)
+            patch_vary_headers(response, ('Cookie',))
         return response
 
     @staticmethod

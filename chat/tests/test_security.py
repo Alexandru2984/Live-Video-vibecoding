@@ -132,3 +132,21 @@ class DirectMessageSecurityTests(TestCase):
         room = self.start_dm()
         self.bob.delete()
         self.assertFalse(ChatRoom.objects.filter(pk=room.pk).exists())
+
+
+class PrivateResponseCacheTests(TestCase):
+    def test_authenticated_content_is_never_stored_in_shared_or_browser_caches(self):
+        user = User.objects.create_user('private_reader')
+        ChatRoom.objects.create(name='private_cache', owner=user, is_private=True)
+        self.client.force_login(user)
+        for path in [
+            '/', '/room/private_cache/', '/room/private_cache/messages/',
+            '/room/private_cache/export/', '/account/profile/', '/account/export/',
+            '/users/private_reader/profile/', '/ice-servers/',
+        ]:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('private', response.get('Cache-Control', ''))
+                self.assertIn('no-store', response.get('Cache-Control', ''))
+                self.assertIn('Cookie', response.get('Vary', ''))
