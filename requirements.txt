@@ -1,10 +1,20 @@
-# Pinned for reproducible deploys (versions running in production).
+# Pinned for reproducible deploys (verified by application and security checks).
 # Upgrade deliberately: bump here, run the test suite, then deploy.
-Django==6.0.5
+Django==6.0.11
 channels==4.3.2
 channels-redis==4.3.0
-daphne==4.2.1
+daphne==4.2.3
 redis==7.4.0
 asgiref==3.11.1
 # Optional error tracking: inert unless SENTRY_DSN is set (see settings.py).
 sentry-sdk==2.66.0
+
+# Pin security-sensitive transitive dependencies too: a plain pip install would
+# otherwise keep older installed versions that still satisfy permissive ranges.
+autobahn==26.11.2
+Twisted==26.10.0
+cryptography==51.0.1
+msgpack==1.2.4
+sqlparse==0.6.1
+urllib3==2.8.0
+certifi==2026.11.20

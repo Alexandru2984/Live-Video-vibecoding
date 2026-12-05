@@ -5,6 +5,9 @@ on:
     branches: [ master ]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -17,17 +20,15 @@ jobs:
         run: pipx run ruff check .
 
   audit:
-    # Non-blocking: a CVE published overnight should not freeze deploys,
-    # but it must be visible.
+    # Known vulnerable dependencies must fail the security check.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - name: pip-audit
-        run: pipx run pip-audit -r requirements.txt
+        run: pipx run --spec pip-audit==2.10.1 pip-audit -r requirements.txt
 
   test:
     runs-on: ubuntu-latest
