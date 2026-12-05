@@ -5,6 +5,7 @@
 # Cron example (daily at 03:30):
 #   30 3 * * * /home/micu/Video/scripts/backup_db.sh
 set -euo pipefail
+umask 077
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DB="${DJANGO_DATABASE_PATH:-$PROJECT_DIR/db.sqlite3}"
