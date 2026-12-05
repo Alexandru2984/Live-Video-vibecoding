@@ -18,7 +18,7 @@ from django.core import signing
 from django.core.cache import cache
 from django.db import connections
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, F, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse, reverse_lazy
@@ -290,6 +290,7 @@ def room_invite(request, room_name):
 
 
 @login_required
+@require_http_methods(['GET', 'POST'])
 def room_join(request, token):
     """Redeem an invite link: become a member of the private room."""
     try:
@@ -309,6 +310,10 @@ def room_join(request, token):
         return redirect('chat:index')
     if chat_room.is_direct:
         return HttpResponseForbidden('Conversațiile directe nu acceptă invitații.')
+    if chat_room.can_access(request.user):
+        return redirect('chat:room', room_name=chat_room.name)
+    if request.method == 'GET':
+        return render(request, 'chat/invite.html', {'chat_room': chat_room})
     chat_room.members.add(request.user)
     flash.success(request, f'Ai fost adăugat în camera {chat_room.name}.')
     return redirect('chat:room', room_name=chat_room.name)
@@ -324,8 +329,8 @@ def room_revoke_invites(request, room_name):
             {'success': False, 'error': 'Doar proprietarul poate revoca invitațiile.'},
             status=403,
         )
-    chat_room.invite_version += 1
-    chat_room.save(update_fields=['invite_version'])
+    ChatRoom.objects.filter(pk=chat_room.pk).update(invite_version=F('invite_version') + 1)
+    chat_room.refresh_from_db(fields=['invite_version'])
     return JsonResponse({'success': True, 'invite_version': chat_room.invite_version})
 
 

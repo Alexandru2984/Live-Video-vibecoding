@@ -150,3 +150,23 @@ class PrivateResponseCacheTests(TestCase):
                 self.assertIn('private', response.get('Cache-Control', ''))
                 self.assertIn('no-store', response.get('Cache-Control', ''))
                 self.assertIn('Cookie', response.get('Vary', ''))
+
+
+class InviteConsentSecurityTests(TestCase):
+    def test_invite_requires_an_explicit_csrf_protected_post(self):
+        from django.core import signing
+        from django.test import Client
+        from chat.views import INVITE_SALT
+        owner = User.objects.create_user('invite_owner')
+        reader = User.objects.create_user('invite_reader')
+        room = ChatRoom.objects.create(name='invite_consent', owner=owner, is_private=True)
+        token = signing.dumps({'room': room.name, 'v': room.invite_version}, salt=INVITE_SALT)
+        path = f'/join/{token}/'
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(reader)
+        self.assertEqual(client.get(path).status_code, 200)
+        self.assertFalse(room.members.filter(pk=reader.pk).exists())
+        self.assertEqual(client.post(path).status_code, 403)
+        self.assertFalse(room.members.filter(pk=reader.pk).exists())
+        self.assertEqual(client.post(path, HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value).status_code, 302)
+        self.assertTrue(room.members.filter(pk=reader.pk).exists())

@@ -267,6 +267,9 @@ class PrivateRoomTests(TestCase):
 
         self.client.force_login(self.stranger)
         resp = self.client.get(invite['invite_url'])
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(ChatRoom.objects.get(name='secret').members.filter(pk=self.stranger.pk).exists())
+        resp = self.client.post(invite['invite_url'])
         self.assertRedirects(resp, '/room/secret/')
         self.assertTrue(
             ChatRoom.objects.get(name='secret').members.filter(pk=self.stranger.pk).exists())

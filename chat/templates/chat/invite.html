@@ -1,0 +1,16 @@
+{% extends 'chat/base.html' %}
+{% block title %}O invitație la o vorbă{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
+{% block content %}
+<section class="card account-card"><div class="card-body">
+    <h1>Ai loc la masă.</h1>
+    <p class="text-body-secondary">Ai primit o invitație în camera privată <strong>{{ chat_room.name }}</strong>.</p>
+    {% if chat_room.description %}<p>{{ chat_room.description }}</p>{% endif %}
+    <p class="text-body-secondary small mb-4">Când intri, numele tău devine vizibil celorlalți participanți.</p>
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-brand w-100">Intră în cameră</button>
+    </form>
+    <a class="d-block mt-3 text-center" href="{% url 'chat:index' %}">Înapoi la camere</a>
+</div></section>
+{% endblock %}
