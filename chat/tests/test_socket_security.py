@@ -120,3 +120,34 @@ class SocketAccessSecurityTests(TransactionTestCase):
             self.assertFalse((await reader.connect())[0])
             await reader.disconnect()
         async_to_sync(body)()
+
+
+class SocketPayloadSecurityTests(TransactionTestCase):
+    def setUp(self):
+        consumers._room_members.clear()
+        consumers._call_members.clear()
+        consumers._room_peers.clear()
+        self.user = User.objects.create_user('payload_reader')
+        self.room = ChatRoom.objects.create(name='payload_test', owner=self.user)
+
+    def test_malformed_payloads_do_not_crash_a_connection(self):
+        async def body():
+            comm = WebsocketCommunicator(application(), '/ws/chat/payload_test/')
+            comm.scope['user'] = self.user
+            self.assertTrue((await comm.connect())[0])
+            await drain(comm)
+            for payload in [
+                {'type': []}, {'type': {}}, {'type': 1},
+                {'message': ['invalid']},
+                {'type': 'edit_message', 'id': 1, 'message': 5},
+                {'type': 'create_poll', 'question': {'x': 1}, 'options': ['a', 'b']},
+                {'type': 'set_topic', 'topic': ['invalid']},
+            ]:
+                await comm.send_json_to(payload)
+            await comm.send_to(text_data='{"type":' + '[' * 1100 + '0' + ']' * 1100 + '}')
+            await comm.send_to(text_data='{"id":' + '9' * 5000 + '}')
+            await comm.send_json_to({'message': 'still connected'})
+            messages = await drain(comm, timeout=0.2)
+            self.assertTrue(any(m.get('message') == 'still connected' for m in messages))
+            await comm.disconnect()
+        async_to_sync(body)()

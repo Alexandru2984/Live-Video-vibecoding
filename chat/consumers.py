@@ -294,17 +294,23 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         try:
             data = json.loads(text_data)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             logger.debug('Invalid JSON on socket for room %s', self.room_name)
             return
         if not isinstance(data, dict):
             return
+        message_type = data.get('type', 'message')
+        if not isinstance(message_type, str):
+            return
+        # Validate before dispatch: JSON arrays/objects must never reach string methods.
+        if any(key in data and not isinstance(data[key], str)
+               for key in ('message', 'question', 'topic')):
+            return
         if not await self.ensure_authorized():
             return
 
-        message_type = data.get('type', 'message')
-
         handlers = {
+            'message': self.handle_chat_message,
             'webrtc_signal': self.handle_webrtc_signal,
             'call_join': self.handle_call_join,
             'call_leave': self.handle_call_leave,
@@ -323,8 +329,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         handler = handlers.get(message_type)
         if handler is not None:
             await handler(data)
-        else:
-            await self.handle_chat_message(data)
 
     async def handle_chat_message(self, data):
         message = (data.get('message') or '').strip()
