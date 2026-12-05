@@ -151,7 +151,7 @@ def room(request, room_name):
         'pinned_messages': pinned_messages,
         'room_members': room_members,
         'allowed_reactions': ALLOWED_REACTIONS,
-        'room_polls_json': json.dumps(room_polls),
+        'room_polls': room_polls,
     })
 
 

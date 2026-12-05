@@ -382,7 +382,7 @@
 {% endif %}
 
 <script id="room-name" type="application/json" nonce="{{ csp_nonce }}">"{{ room_name|escapejs }}"</script>
-<script id="initial-polls" type="application/json" nonce="{{ csp_nonce }}">{{ room_polls_json|default:"[]"|safe }}</script>
+{{ room_polls|json_script:"initial-polls" }}
 <form id="globalCsrfForm" class="d-none">{% csrf_token %}</form>
 
 <!-- Create Poll Modal -->
