@@ -19,8 +19,47 @@ class ChatRoom(models.Model):
     # Incrementing invite_version invalidates all previously minted invite links.
     invite_version = models.PositiveIntegerField(default=1)
 
+    # A DM's identity and audience are stored independently of its public name.
+    dm_user_low = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.CASCADE, related_name='+',
+    )
+    dm_user_high = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.CASCADE, related_name='+',
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['dm_user_low', 'dm_user_high'], name='chat_unique_dm_pair',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(dm_user_low__isnull=True, dm_user_high__isnull=True)
+                    | models.Q(
+                        dm_user_low__isnull=False, dm_user_high__isnull=False,
+                        dm_user_low__lt=models.F('dm_user_high'), is_private=True,
+                    )
+                ),
+                name='chat_dm_private_ordered_pair',
+            ),
+        ]
+
+    @property
+    def is_direct(self):
+        return self.dm_user_low_id is not None
+
+    def display_name_for(self, user):
+        if not self.is_direct:
+            return self.name
+        other = self.dm_user_high if self.dm_user_low_id == user.pk else self.dm_user_low
+        return f'cu {other.username}'
+
     def can_access(self, user):
         """Private rooms are visible to their owner and invited members only."""
+        if self.is_direct:
+            return user.is_authenticated and user.pk in (
+                self.dm_user_low_id, self.dm_user_high_id,
+            )
         if not self.is_private:
             return True
         if not user.is_authenticated:

@@ -39,7 +39,7 @@
             <article class="room-item" data-name="{{ room.name|lower }}" data-desc="{{ room.description|default:''|lower }}" data-private="{{ room.is_private|yesno:'true,false' }}" data-mine="{% if user.is_authenticated and room.owner_id == user.id %}true{% else %}false{% endif %}">
                 <span class="room-symbol" aria-hidden="true">{% if room.is_private %}<i class="bi bi-lock"></i>{% else %}#{% endif %}</span>
                 <div class="min-w-0">
-                    <a class="room-title" href="{% url 'chat:room' room.name %}">{{ room.name }}</a>
+                    <a class="room-title" href="{% url 'chat:room' room.name %}">{{ room.display_name }}</a>
                     {% if room.is_private %}<span class="room-lock"><i class="bi bi-lock" aria-hidden="true"></i><span class="visually-hidden">Cameră privată</span></span>{% endif %}
                     <p class="room-description">{{ room.description|default:'O conversație nouă începe cu un salut.' }}</p>
                     <div class="room-meta">

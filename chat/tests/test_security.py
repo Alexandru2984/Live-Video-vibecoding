@@ -42,3 +42,93 @@ class PollEmbeddingSecurityTests(TestCase):
         data = json.loads(parser.poll_data)
         self.assertEqual(data[0]['question'], payload)
         self.assertEqual(data[0]['options'][0]['text'], payload)
+
+
+class DirectMessageSecurityTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user('alice')
+        self.bob = User.objects.create_user('bob')
+        self.mallory = User.objects.create_user('mallory')
+        self.client.force_login(self.alice)
+
+    def start_dm(self):
+        response = self.client.post('/dm/bob/')
+        self.assertEqual(response.status_code, 200)
+        return ChatRoom.objects.get(name=response.json()['room_name'])
+
+    def test_squatted_name_cannot_intercept_a_direct_conversation(self):
+        low, high = sorted([self.alice.pk, self.bob.pk])
+        trap = ChatRoom.objects.create(name=f'dm_{low}_{high}', owner=self.mallory)
+        room = self.start_dm()
+        self.assertNotEqual(room.pk, trap.pk)
+        self.assertTrue(room.is_private)
+        self.assertFalse(room.can_access(self.mallory))
+        self.assertFalse(trap.members.filter(pk__in=[low, high]).exists())
+
+    def test_pair_reuses_same_room_in_both_directions(self):
+        room = self.start_dm()
+        self.client.force_login(self.bob)
+        response = self.client.post('/dm/alice/')
+        self.assertEqual(response.json()['room_name'], room.name)
+        self.assertEqual(room.members.count(), 2)
+
+    def test_owner_cannot_publish_or_invite_others_to_a_dm(self):
+        room = self.start_dm()
+        response = self.client.post(f'/room/{room.name}/update/', {'is_private': 'false'})
+        self.assertEqual(response.status_code, 403)
+        room.refresh_from_db()
+        self.assertTrue(room.is_private)
+        self.assertEqual(self.client.post(f'/room/{room.name}/invite/').status_code, 403)
+        self.assertEqual(self.client.post(f'/room/{room.name}/kick/', {'username': 'bob'}).status_code, 403)
+
+    def test_public_room_creation_reserves_dm_names(self):
+        response = self.client.post('/create/', {'room_name': 'dm_123_456'})
+        self.assertFalse(response.json()['success'])
+        self.assertFalse(ChatRoom.objects.filter(name='dm_123_456').exists())
+
+    def test_injected_membership_and_old_invites_cannot_expand_a_dm(self):
+        from django.core import signing
+        from chat.views import INVITE_SALT
+        room = self.start_dm()
+        room.members.add(self.mallory)
+        self.assertFalse(room.can_access(self.mallory))
+        self.client.force_login(self.mallory)
+        token = signing.dumps({'room': room.name, 'v': room.invite_version}, salt=INVITE_SALT)
+        self.assertEqual(self.client.get(f'/join/{token}/').status_code, 403)
+        self.assertEqual(self.client.get(f'/room/{room.name}/messages/').status_code, 403)
+        self.assertEqual(self.client.get(f'/room/{room.name}/export/').status_code, 403)
+
+    def test_verified_legacy_history_is_preserved(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from django.apps import apps
+        from django.db import connection
+        migration = import_module('chat.migrations.0006_protect_direct_conversations')
+        low, high = sorted([self.alice.pk, self.bob.pk])
+        legacy = ChatRoom.objects.create(name=f'dm_{low}_{high}', is_private=True, owner=self.alice)
+        legacy.members.add(self.alice, self.bob)
+        migration.promote_verified_legacy_dms(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(self.start_dm().pk, legacy.pk)
+
+    def test_dm_creation_uses_room_creation_limit(self):
+        from django.core.cache import cache
+        from django.test import override_settings
+        cache.clear()
+        try:
+            with override_settings(ROOM_CREATION_RATE_LIMIT=1):
+                room = self.start_dm()
+                self.assertEqual(self.client.post('/dm/mallory/').status_code, 429)
+                self.assertEqual(self.start_dm().pk, room.pk)
+        finally:
+            cache.clear()
+
+    def test_database_rejects_publishing_a_direct_conversation(self):
+        from django.db import IntegrityError, transaction
+        room = self.start_dm()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ChatRoom.objects.filter(pk=room.pk).update(is_private=False)
+
+    def test_deleting_either_participant_removes_the_dm(self):
+        room = self.start_dm()
+        self.bob.delete()
+        self.assertFalse(ChatRoom.objects.filter(pk=room.pk).exists())

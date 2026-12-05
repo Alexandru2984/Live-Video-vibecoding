@@ -1,7 +1,7 @@
 {% extends 'chat/base.html' %}
 {% load static %}
 
-{% block title %}#{{ room_name }}{% endblock %}
+{% block title %}{% if not chat_room.is_direct %}#{% endif %}{{ room_title }}{% endblock %}
 {% block meta_robots %}{% if chat_room.is_private %}noindex, nofollow{% else %}index, follow{% endif %}{% endblock %}
 {% block meta_description %}{% if chat_room.is_private %}Cameră privată de chat pe micutu chat.{% else %}Camera #{{ room_name }} pe micutu chat — {{ chat_room.description|default:"conversații live și apel video de grup în timp real."|truncatechars:140 }}{% endif %}{% endblock %}
 {% block og_title %}#{{ room_name }} · micutu chat{% endblock %}
@@ -22,7 +22,7 @@
         </a>
         <div class="min-w-0">
             <h1 class="room-heading-title mb-0">
-                <i class="bi bi-hash text-primary"></i>{{ room_name }}
+                <i class="bi {% if chat_room.is_direct %}bi-chat-left-text{% else %}bi-hash{% endif %} text-primary" aria-hidden="true"></i>{{ room_title }}
                 <span id="roomPrivateLock" class="{% if not chat_room.is_private %}d-none{% endif %}">
                     <i class="bi bi-lock-fill text-warning fs-6" title="Cameră privată"></i>
                 </span>
@@ -60,7 +60,7 @@
         {% if chat_room.owner_id == user.id %}
             <span id="ownerControls" class="d-inline-flex gap-1">
                 {% csrf_token %}
-                {% if chat_room.is_private %}
+                {% if chat_room.is_private and not chat_room.is_direct %}
                 <button id="inviteBtn" type="button" class="btn btn-sm btn-outline-primary" title="Copiază link de invitație" aria-label="Copiază link de invitație">
                     <i class="bi bi-link-45deg"></i> <span class="d-none d-sm-inline">Invită</span>
                 </button>
@@ -339,7 +339,8 @@
                                value="{{ chat_room.topic }}" placeholder="ex: Ședință la 18:00">
                     </div>
                     <div class="form-check form-switch mb-3">
-                        <input class="form-check-input" type="checkbox" id="editRoomPrivate" name="is_private" {% if chat_room.is_private %}checked{% endif %}>
+                        <input class="form-check-input" type="checkbox" id="editRoomPrivate" name="is_private" {% if chat_room.is_private %}checked{% endif %} {% if chat_room.is_direct %}disabled{% endif %}>
+                        {% if chat_room.is_direct %}<input type="hidden" name="is_private" value="on">{% endif %}
                         <label class="form-check-label" for="editRoomPrivate">
                             <i class="bi bi-lock"></i> Cameră privată (acces doar pe bază de invitație)
                         </label>
@@ -358,7 +359,7 @@
                     <i class="bi bi-shield-x"></i> Revocă toate linkurile de invitație
                 </button>
 
-                {% if chat_room.is_private %}
+                {% if chat_room.is_private and not chat_room.is_direct %}
                 <hr>
                 <h6><i class="bi bi-people"></i> Membri invitați ({{ room_members|length }})</h6>
                 <ul class="list-group list-group-flush small" id="membersManageList">

@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 from xml.sax.saxutils import escape as xml_escape
 
@@ -16,6 +17,7 @@ from django.contrib.staticfiles import finders
 from django.core import signing
 from django.core.cache import cache
 from django.db import connections
+from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
@@ -94,7 +96,7 @@ def index(request):
     else:
         rooms = rooms.filter(is_private=False)
     room_list = list(
-        rooms.select_related('owner')
+        rooms.select_related('owner', 'dm_user_low', 'dm_user_high')
         .annotate(
             message_count=Count('messages', distinct=True),
             last_activity=Max('messages__timestamp'),
@@ -102,6 +104,7 @@ def index(request):
         .order_by('-created_at')
     )
     for r in room_list:
+        r.display_name = r.display_name_for(request.user)
         r.online_users = _presence_list(f'chat_{r.name}')
         r.online_count = len(r.online_users)
     return render(request, 'chat/index.html', {'rooms': room_list})
@@ -110,7 +113,9 @@ def index(request):
 @login_required
 def room(request, room_name):
     """Pagina unei camere de chat specifice"""
-    chat_room = get_object_or_404(ChatRoom, name=room_name)
+    chat_room = get_object_or_404(
+        ChatRoom.objects.select_related('dm_user_low', 'dm_user_high'), name=room_name,
+    )
     if not chat_room.can_access(request.user):
         flash.error(request, 'Camera este privată. Ai nevoie de o invitație.')
         return redirect('chat:index')
@@ -146,6 +151,7 @@ def room(request, room_name):
 
     return render(request, 'chat/room.html', {
         'room_name': room_name,
+        'room_title': chat_room.display_name_for(request.user),
         'chat_room': chat_room,
         'chat_messages': messages,
         'pinned_messages': pinned_messages,
@@ -219,6 +225,10 @@ def create_room(request):
         return JsonResponse({'success': False, 'error': 'Numele camerei este obligatoriu'})
     if len(room_name) > 100:
         return JsonResponse({'success': False, 'error': 'Numele camerei este prea lung'})
+    if room_name.lower().startswith('dm_'):
+        return JsonResponse({
+            'success': False, 'error': 'Acest prefix este rezervat mesajelor directe.',
+        })
     # Room names must match the WebSocket route (\w+) with strict ASCII letters,
     # digits, and underscore (at least one alphanumeric character).
     if not ROOM_NAME_RE.fullmatch(room_name) or not room_name.strip('_'):
@@ -256,6 +266,10 @@ def create_room(request):
 def room_invite(request, room_name):
     """Owner-only: mint a signed invite link for a private room."""
     chat_room = get_object_or_404(ChatRoom, name=room_name)
+    if chat_room.is_direct:
+        return JsonResponse({
+            'success': False, 'error': 'Mesajele directe rămân între două persoane.',
+        }, status=403)
     if chat_room.owner_id != request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate invita.'}, status=403)
@@ -292,6 +306,8 @@ def room_join(request, token):
     if token_version != chat_room.invite_version:
         flash.error(request, 'Linkul de invitație a fost revocat de proprietar.')
         return redirect('chat:index')
+    if chat_room.is_direct:
+        return HttpResponseForbidden('Conversațiile directe nu acceptă invitații.')
     chat_room.members.add(request.user)
     flash.success(request, f'Ai fost adăugat în camera {chat_room.name}.')
     return redirect('chat:room', room_name=chat_room.name)
@@ -317,6 +333,10 @@ def room_revoke_invites(request, room_name):
 def room_kick_member(request, room_name):
     """Owner-only: remove a member from a private room and evict their live socket."""
     chat_room = get_object_or_404(ChatRoom, name=room_name)
+    if chat_room.is_direct:
+        return JsonResponse({
+            'success': False, 'error': 'Participanții unui mesaj direct nu pot fi modificați.',
+        }, status=403)
     if chat_room.owner_id != request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate elimina membri.'},
@@ -352,6 +372,13 @@ def room_update(request, room_name):
             {'success': False, 'error': 'Doar proprietarul poate modifica setările camerei.'},
             status=403,
         )
+    if (
+        chat_room.is_direct and 'is_private' in request.POST
+        and request.POST.get('is_private') not in ('on', 'true', '1')
+    ):
+        return JsonResponse({
+            'success': False, 'error': 'Mesajele directe rămân private.',
+        }, status=403)
     if 'description' in request.POST:
         chat_room.description = request.POST.get('description', '').strip()[:1000]
     if 'topic' in request.POST:
@@ -416,23 +443,39 @@ def room_export(request, room_name):
 def start_dm(request, username):
     """Find or create a 1-on-1 private direct-message room with another user."""
     User = get_user_model()
-    target = get_object_or_404(User, username=username)
+    target = get_object_or_404(User, username=username, is_active=True)
     if target.id == request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Nu poți deschide o conversație privată cu tine însuți.'},
             status=400,
         )
     low_id, high_id = sorted([request.user.id, target.id])
-    dm_name = f'dm_{low_id}_{high_id}'
-    dm_room, created = ChatRoom.objects.get_or_create(
-        name=dm_name,
-        defaults={
-            'description': f'Mesaje directe între @{request.user.username} și @{target.username}',
-            'owner': request.user,
-            'is_private': True,
-        },
-    )
-    dm_room.members.add(request.user, target)
+    pair = {'dm_user_low_id': low_id, 'dm_user_high_id': high_id}
+    dm_room = ChatRoom.objects.filter(**pair).first()
+    created = False
+    if dm_room is None:
+        rate_key = f'room-create-rl:{request.user.pk}'
+        if cache.get(rate_key, 0) >= settings.ROOM_CREATION_RATE_LIMIT:
+            return JsonResponse({
+                'success': False, 'error': 'Ai creat prea multe camere recent.',
+            }, status=429)
+        # The unique pair constraint also protects concurrent requests in both directions.
+        with transaction.atomic():
+            dm_room, created = ChatRoom.objects.get_or_create(
+                **pair,
+                defaults={
+                    'name': f'dm_{secrets.token_hex(16)}',
+                    'description': (
+                        f'Mesaje directe între @{request.user.username} și @{target.username}'
+                    ),
+                    'owner': request.user,
+                    'is_private': True,
+                },
+            )
+            if created:
+                dm_room.members.add(request.user, target)
+        if created:
+            _bump_rate(rate_key, 3600)
     room_url = reverse('chat:room', args=[dm_room.name])
     return JsonResponse({
         'success': True,

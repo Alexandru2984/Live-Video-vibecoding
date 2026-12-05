@@ -9,7 +9,7 @@ class ChatRoomAdmin(admin.ModelAdmin):
     )
     list_filter = ('is_private', 'created_at')
     search_fields = ('name', 'description', 'topic', 'owner__username')
-    readonly_fields = ('created_at',)
+    readonly_fields = ('created_at', 'dm_user_low', 'dm_user_high')
     filter_horizontal = ('members',)
 
 
