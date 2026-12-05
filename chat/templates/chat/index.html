@@ -1,267 +1,98 @@
 {% extends 'chat/base.html' %}
+{% load static %}
 
-{% block title %}Camere de chat & Video live{% endblock %}
-
-{% block extra_head %}
-<style>
-    .room-card {
-        transition: transform .15s ease, box-shadow .15s ease;
-        border: 1px solid var(--surface-border);
-    }
-    .room-card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 10px 24px rgba(25, 20, 60, 0.14) !important;
-    }
-    .live-dot {
-        width: 8px; height: 8px; border-radius: 50%;
-        background: #22c55e; display: inline-block;
-        box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
-    }
-    .filter-pills .btn { border-radius: 999px; font-size: .82rem; }
-</style>
-{% endblock %}
+{% block title %}Mai stăm la o vorbă?{% endblock %}
+{% block body_class %}lobby-page{% endblock %}
+{% block extra_head %}<link href="{% static 'css/lobby.css' %}" rel="stylesheet">{% endblock %}
 
 {% block content %}
-<div class="row g-4">
-    <div class="col-lg-8">
-        <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
-            <div>
-                <h1 class="h3 mb-1">
-                    <i class="bi bi-chat-square-dots text-primary"></i> Camere de chat
-                </h1>
-                <p class="text-body-secondary small mb-0">
-                    Conversații în timp real, reacții, mențiuni și apeluri video de grup WebRTC.
-                </p>
-            </div>
-            <span class="badge text-bg-secondary fs-6" id="visibleRoomsCount">{{ rooms|length }} {{ rooms|length|pluralize:"cameră,camere" }}</span>
-        </div>
+<section class="lobby-welcome" aria-labelledby="welcome-title">
+    <div>
+        <h1 id="welcome-title">Mai stăm<br>la o vorbă?</h1>
+        <p>Alege o cameră, adună-ți oamenii și intră în conversație. Prin mesaje, cu voce sau față în față.</p>
+    </div>
+    <div class="conversation-sketch" aria-hidden="true">
+        <span class="speech speech-first">Salut!</span>
+        <span class="speech speech-second">Bine-ai venit.</span>
+    </div>
+</section>
 
-        {% if rooms %}
-            <div class="card shadow-sm mb-3">
-                <div class="card-body py-2 px-3">
-                    <div class="row g-2 align-items-center">
-                        <div class="col-sm-6">
-                            <div class="input-group input-group-sm">
-                                <span class="input-group-text bg-transparent border-end-0"><i class="bi bi-search"></i></span>
-                                <input type="search" id="roomSearchInput" class="form-control border-start-0"
-                                       placeholder="Caută o cameră după nume sau descriere…" autocomplete="off">
-                            </div>
-                        </div>
-                        <div class="col-sm-6">
-                            <div class="d-flex gap-1 flex-wrap justify-content-sm-end filter-pills" id="roomFilterPills">
-                                <button type="button" class="btn btn-sm btn-brand active" data-filter="all">Toate</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter="public">Publice</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter="private">Private</button>
-                                {% if user.is_authenticated %}
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter="mine">Ale mele</button>
-                                {% endif %}
-                            </div>
-                        </div>
+<div class="lobby-layout">
+    <section class="room-directory" aria-labelledby="directory-title">
+        <div class="directory-heading">
+            <h2 id="directory-title">Găsește-ți conversația</h2>
+            <span class="room-count" id="visibleRoomsCount" role="status">{{ rooms|length }} {{ rooms|length|pluralize:"cameră,camere" }}</span>
+        </div>
+        <div class="room-search">
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <label for="roomSearchInput" class="visually-hidden">Caută o cameră după nume sau descriere</label>
+            <input type="search" id="roomSearchInput" class="form-control" placeholder="Ce conversație cauți?" autocomplete="off" maxlength="100">
+        </div>
+        <div class="room-filters" id="roomFilterPills" role="group" aria-label="Filtrează camerele">
+            <button type="button" class="room-filter" data-filter="all" aria-pressed="true">Toate camerele</button>
+            <button type="button" class="room-filter" data-filter="public" aria-pressed="false">Publice</button>
+            <button type="button" class="room-filter" data-filter="private" aria-pressed="false">Private</button>
+            {% if user.is_authenticated %}<button type="button" class="room-filter" data-filter="mine" aria-pressed="false">Ale mele</button>{% endif %}
+        </div>
+        <div id="roomsGrid">
+            {% for room in rooms %}
+            <article class="room-item" data-name="{{ room.name|lower }}" data-desc="{{ room.description|default:''|lower }}" data-private="{{ room.is_private|yesno:'true,false' }}" data-mine="{% if user.is_authenticated and room.owner_id == user.id %}true{% else %}false{% endif %}">
+                <span class="room-symbol" aria-hidden="true">{% if room.is_private %}<i class="bi bi-lock"></i>{% else %}#{% endif %}</span>
+                <div class="min-w-0">
+                    <a class="room-title" href="{% url 'chat:room' room.name %}">{{ room.name }}</a>
+                    {% if room.is_private %}<span class="room-lock"><i class="bi bi-lock" aria-hidden="true"></i><span class="visually-hidden">Cameră privată</span></span>{% endif %}
+                    <p class="room-description">{{ room.description|default:'O conversație nouă începe cu un salut.' }}</p>
+                    <div class="room-meta">
+                        {% if room.online_count %}<span><span class="live-dot" aria-hidden="true"></span>{{ room.online_count }} online</span>{% else %}<span>Nimeni online încă</span>{% endif %}
+                        <span><i class="bi bi-chat-left" aria-hidden="true"></i>{{ room.message_count|default:0 }} {{ room.message_count|pluralize:"mesaj,mesaje" }}</span>
+                        <span class="room-last-active"><time datetime="{{ room.last_activity|default:room.created_at|date:'c' }}">{{ room.last_activity|default:room.created_at|date:"d M, H:i" }}</time></span>
                     </div>
                 </div>
-            </div>
-
-            <div class="row g-3" id="roomsGrid">
-                {% for room in rooms %}
-                <div class="col-sm-6 room-item"
-                     data-name="{{ room.name|lower }}"
-                     data-desc="{{ room.description|default:''|lower }}"
-                     data-private="{{ room.is_private|yesno:'true,false' }}"
-                     data-mine="{% if user.is_authenticated and room.owner_id == user.id %}true{% else %}false{% endif %}">
-                    <div class="card h-100 shadow-sm room-card">
-                        <div class="card-body d-flex flex-column">
-                            <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
-                                <h5 class="card-title text-truncate mb-0">
-                                    <i class="bi bi-hash text-primary"></i>{{ room.name }}
-                                    {% if room.is_private %}
-                                        <i class="bi bi-lock-fill text-warning" title="Cameră privată"></i>
-                                    {% endif %}
-                                </h5>
-                                {% if room.online_count %}
-                                    <span class="badge text-bg-success d-inline-flex align-items-center gap-1">
-                                        <span class="live-dot bg-white"></span> {{ room.online_count }} online
-                                    </span>
-                                {% else %}
-                                    <span class="badge bg-secondary-subtle text-secondary-emphasis">0 online</span>
-                                {% endif %}
-                            </div>
-
-                            {% if room.description %}
-                                <p class="card-text text-body-secondary small mb-3">{{ room.description }}</p>
-                            {% else %}
-                                <p class="card-text text-body-secondary small fst-italic mb-3">Fără descriere</p>
-                            {% endif %}
-
-                            <div class="mt-auto">
-                                <div class="d-flex align-items-center justify-content-between text-body-secondary small mb-2 flex-wrap gap-1">
-                                    <span>
-                                        <i class="bi bi-chat-left-text"></i> {{ room.message_count|default:0 }} mesaje
-                                    </span>
-                                    <span>
-                                        <i class="bi bi-clock"></i> {{ room.last_activity|default:room.created_at|date:"d M Y, H:i" }}
-                                    </span>
-                                </div>
-                                <a href="{% url 'chat:room' room.name %}" class="btn btn-brand w-100">
-                                    <i class="bi bi-arrow-right-circle"></i> Intră în cameră
-                                </a>
-                            </div>
-                        </div>
-                    </div>
+                <a class="room-enter" href="{% url 'chat:room' room.name %}" aria-label="Intră în camera {{ room.name }}">Intră</a>
+            </article>
+            {% empty %}
+            <div class="directory-empty"><h3>E liniște pe aici.</h3><p>{% if user.is_authenticated %}Creează prima cameră și invită pe cineva la o vorbă.{% else %}Creează un cont și deschide prima cameră pentru prietenii tăi.{% endif %}</p></div>
+            {% endfor %}
+        </div>
+        <div id="noRoomsMatch" class="directory-empty d-none"><h3>Nicio cameră găsită.</h3><p>Încearcă alt nume sau alege un alt filtru.</p></div>
+    </section>
+    <aside class="lobby-sidebar" aria-label="Creează o cameră și informații utile">
+        <section class="create-room-panel" aria-labelledby="create-title">
+            <h2 id="create-title">Fă loc unei idei.</h2>
+            <p>{% if user.is_authenticated %}O cameră pentru oamenii tăi. Tu alegi cine intră.{% else %}Ai deja oamenii. Mai trebuie doar locul în care vă adunați.{% endif %}</p>
+            {% if user.is_authenticated %}
+            <form id="createRoomForm" method="post" action="{% url 'chat:create_room' %}">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label" for="room_name">Numele camerei</label>
+                    <input class="form-control" type="text" id="room_name" name="room_name" maxlength="100" pattern="[A-Za-z0-9_]*[A-Za-z0-9][A-Za-z0-9_]*" placeholder="ex: gasca_noastra" aria-describedby="room-name-help" required>
+                    <div class="form-text" id="room-name-help">Litere fără diacritice, cifre și _.</div>
                 </div>
-                {% endfor %}
-            </div>
-            <div id="noRoomsMatch" class="surface p-4 text-center text-body-secondary d-none mt-3">
-                <i class="bi bi-search fs-2 d-block mb-2"></i>
-                Nicio cameră nu corespunde filtrului selectat.
-            </div>
-        {% else %}
-            <div class="surface p-4 text-center text-body-secondary">
-                <i class="bi bi-emoji-smile fs-1 d-block mb-2"></i>
-                Nu există camere încă. {% if user.is_authenticated %}Creează prima!{% else %}Conectează-te ca să creezi una.{% endif %}
-            </div>
-        {% endif %}
-    </div>
-
-    <div class="col-lg-4">
-        <div class="card shadow-sm">
-            <div class="card-header bg-transparent">
-                <h5 class="card-title mb-0"><i class="bi bi-plus-circle"></i> Cameră nouă</h5>
-            </div>
-            <div class="card-body">
-                {% if user.is_authenticated %}
-                    <form id="createRoomForm">
-                        {% csrf_token %}
-                        <div class="mb-3">
-                            <label for="room_name" class="form-label">Nume cameră</label>
-                            <input type="text" class="form-control" id="room_name" name="room_name"
-                                   maxlength="100" placeholder="ex: general" required>
-                            <div class="form-text">Litere ASCII (a-z), cifre și underscore.</div>
-                        </div>
-                        <div class="mb-3">
-                            <label for="description" class="form-label">Descriere <small class="text-body-secondary">(opțional)</small></label>
-                            <textarea class="form-control" id="description" name="description" rows="2" maxlength="1000"
-                                      placeholder="Despre ce se discută în cameră?"></textarea>
-                        </div>
-                        <div class="form-check form-switch mb-3">
-                            <input class="form-check-input" type="checkbox" id="is_private" name="is_private">
-                            <label class="form-check-label" for="is_private">
-                                <i class="bi bi-lock"></i> Cameră privată
-                                <small class="text-body-secondary d-block">Doar cei invitați de tine o pot accesa.</small>
-                            </label>
-                        </div>
-                        <div class="d-grid">
-                            <button type="submit" class="btn btn-success">
-                                <i class="bi bi-plus-lg"></i> Creează
-                            </button>
-                        </div>
-                    </form>
-                    <div id="message" class="mt-3"></div>
-                {% else %}
-                    <p class="text-body-secondary mb-3">
-                        <i class="bi bi-lock"></i> Conectează-te pentru a crea o cameră sau a participa la conversații.
-                    </p>
-                    <div class="d-grid gap-2">
-                        <a href="{% url 'chat:login' %}" class="btn btn-brand"><i class="bi bi-box-arrow-in-right"></i> Conectare</a>
-                        <a href="{% url 'chat:register' %}" class="btn btn-outline-secondary"><i class="bi bi-person-plus"></i> Cont nou</a>
-                    </div>
-                {% endif %}
-            </div>
-        </div>
-
-        <div class="card shadow-sm mt-3">
-            <div class="card-header bg-transparent">
-                <h6 class="card-title mb-0"><i class="bi bi-lightning-charge"></i> Funcționalități & Comenzi</h6>
-            </div>
-            <div class="card-body">
-                <ul class="list-unstyled small mb-0">
-                    <li class="mb-2"><i class="bi bi-check2-circle text-success"></i> <strong>Reply, Edit & Reacții</strong> live pe orice mesaj</li>
-                    <li class="mb-2"><i class="bi bi-check2-circle text-success"></i> <strong>Formatare</strong>: <code>**bold**</code>, <code>*italic*</code>, <code>`cod`</code>, linkuri și <code>@mențiuni</code></li>
-                    <li class="mb-2"><i class="bi bi-check2-circle text-success"></i> <strong>Comenzi</strong>: <code>/shrug</code>, <code>/me</code>, <code>/roll</code>, <code>/clear</code>, <code>/help</code></li>
-                    <li class="mb-2"><i class="bi bi-check2-circle text-success"></i> <strong>Apel video</strong> de grup (WebRTC) + partajare ecran</li>
-                    <li><i class="bi bi-check2-circle text-success"></i> <strong>Camere private</strong> cu invitații revocabile & moderare</li>
-                </ul>
-            </div>
-        </div>
-    </div>
+                <div class="mb-3">
+                    <label class="form-label" for="description">Despre ce vorbim? <span class="fw-normal">(opțional)</span></label>
+                    <textarea class="form-control" id="description" name="description" rows="2" maxlength="1000" placeholder="Câteva cuvinte despre cameră"></textarea>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="is_private" name="is_private" aria-describedby="private-help">
+                    <label class="form-check-label" for="is_private">Doar cu invitație</label>
+                    <div class="form-text" id="private-help">Camera va fi privată.</div>
+                </div>
+                <button type="submit" class="btn btn-brand w-100">Creează camera</button>
+            </form>
+            <div id="message" class="mt-3" role="status"></div>
+            {% else %}
+            <a href="{% url 'chat:register' %}" class="btn btn-brand w-100">Creează un cont</a>
+            <p class="mt-3 mb-0">Ai deja cont? <a href="{% url 'chat:login' %}">Conectează-te</a></p>
+            {% endif %}
+        </section>
+        <section class="room-guide" aria-labelledby="guide-title">
+            <h3 id="guide-title">În ritmul vostru.</h3>
+            <p><i class="bi bi-chat-square-text" aria-hidden="true"></i><span><strong>De la un simplu salut</strong>Mesaje, reacții și răspunsuri care țin conversația laolaltă.</span></p>
+            <p><i class="bi bi-camera-video" aria-hidden="true"></i><span><strong>Ne auzim. Ne vedem.</strong>Pornește un apel direct din cameră, când scrisul nu mai ajunge.</span></p>
+            <p><i class="bi bi-door-closed" aria-hidden="true"></i><span><strong>Cu ușa deschisă sau închisă</strong>Camere publice pentru descoperiri. Private pentru cercul vostru.</span></p>
+        </section>
+    </aside>
 </div>
 {% endblock %}
 
-{% block scripts %}
-<script nonce="{{ csp_nonce }}">
-(function () {
-    const form = document.getElementById('createRoomForm');
-    if (form) {
-        const messageDiv = document.getElementById('message');
-        form.addEventListener('submit', function (e) {
-            e.preventDefault();
-            fetch('{% url "chat:create_room" %}', {
-                method: 'POST',
-                body: new FormData(form),
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.success) {
-                    messageDiv.innerHTML =
-                        '<div class="alert alert-success py-2 mb-0"><i class="bi bi-check-circle"></i> Cameră creată!</div>';
-                    setTimeout(() => { window.location.href = '/room/' + encodeURIComponent(data.room_name) + '/'; }, 600);
-                } else {
-                    const alert = document.createElement('div');
-                    alert.className = 'alert alert-danger py-2 mb-0';
-                    alert.textContent = data.error || 'A apărut o eroare.';
-                    messageDiv.replaceChildren(alert);
-                }
-            })
-            .catch(() => {
-                messageDiv.innerHTML =
-                    '<div class="alert alert-danger py-2 mb-0"><i class="bi bi-exclamation-triangle"></i> A apărut o eroare.</div>';
-            });
-        });
-    }
-
-    // Client-side search & filter for rooms in the lobby.
-    const searchInput = document.getElementById('roomSearchInput');
-    const filterPills = document.getElementById('roomFilterPills');
-    const items = Array.from(document.querySelectorAll('.room-item'));
-    const noMatch = document.getElementById('noRoomsMatch');
-    const countBadge = document.getElementById('visibleRoomsCount');
-    let activeFilter = 'all';
-
-    function applyFilter() {
-        if (!items.length) return;
-        const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
-        let shown = 0;
-        items.forEach(function (el) {
-            const name = el.dataset.name || '';
-            const desc = el.dataset.desc || '';
-            const isPriv = el.dataset.private === 'true';
-            const isMine = el.dataset.mine === 'true';
-            let passTab = true;
-            if (activeFilter === 'public') passTab = !isPriv;
-            else if (activeFilter === 'private') passTab = isPriv;
-            else if (activeFilter === 'mine') passTab = isMine;
-            const passQuery = !q || name.indexOf(q) !== -1 || desc.indexOf(q) !== -1;
-            const visible = passTab && passQuery;
-            el.classList.toggle('d-none', !visible);
-            if (visible) shown++;
-        });
-        if (noMatch) noMatch.classList.toggle('d-none', shown > 0);
-        if (countBadge) countBadge.textContent = shown + (shown === 1 ? ' cameră' : ' camere');
-    }
-
-    if (searchInput) searchInput.addEventListener('input', applyFilter);
-    if (filterPills) {
-        filterPills.addEventListener('click', function (e) {
-            const btn = e.target.closest('button[data-filter]');
-            if (!btn) return;
-            activeFilter = btn.dataset.filter;
-            filterPills.querySelectorAll('button').forEach(function (b) {
-                const active = b === btn;
-                b.className = 'btn btn-sm ' + (active ? 'btn-brand active' : 'btn-outline-secondary');
-            });
-            applyFilter();
-        });
-    }
-})();
-</script>
-{% endblock %}
+{% block scripts %}<script src="{% static 'js/lobby.js' %}" defer></script>{% endblock %}

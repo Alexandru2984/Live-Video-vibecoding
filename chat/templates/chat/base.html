@@ -5,8 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#5b6fe0">
-    <meta name="description" content="{% block meta_description %}micutu chat — platformă modernă de chat în timp real și apeluri video de grup WebRTC, cu camere publice și private, reacții și mesaje instant.{% endblock %}">
+    <meta name="theme-color" content="#2855d9">
+    <meta name="description" content="{% block meta_description %}micutu chat — conversații, camere pentru prieteni și apeluri video. Un loc în care să mai stăm de vorbă.{% endblock %}">
     <meta name="keywords" content="{% block meta_keywords %}chat live, video chat, webrtc, camere chat, comunicare in timp real, micutu chat{% endblock %}">
     <meta name="author" content="micutu">
     <meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
@@ -48,7 +48,7 @@
             try {
                 var saved = localStorage.getItem('theme');
                 var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                var theme = saved || (prefersDark ? 'dark' : 'light');
+                var theme = saved === 'light' || saved === 'dark' ? saved : (prefersDark ? 'dark' : 'light');
                 document.documentElement.setAttribute('data-bs-theme', theme);
             } catch (e) {}
         })();
@@ -58,150 +58,47 @@
     <link href="{% static 'vendor/bootstrap.min.css' %}" rel="stylesheet">
     <link href="{% static 'vendor/bootstrap-icons.min.css' %}" rel="stylesheet">
 
-    <style>
-        :root {
-            --brand-1: #6a78f0;
-            --brand-2: #8a5cd0;
-            --brand-grad: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 100%);
-        }
-        [data-bs-theme="light"] {
-            --app-bg: radial-gradient(1200px 600px at 10% -10%, #e8ecff 0%, transparent 60%),
-                      radial-gradient(1000px 500px at 110% 10%, #f3e9ff 0%, transparent 55%),
-                      #f5f7fb;
-            --surface: rgba(255, 255, 255, 0.86);
-            --surface-border: rgba(20, 24, 60, 0.08);
-        }
-        [data-bs-theme="dark"] {
-            --app-bg: radial-gradient(1200px 600px at 10% -10%, #1a1f3a 0%, transparent 60%),
-                      radial-gradient(1000px 500px at 110% 10%, #2a1c3d 0%, transparent 55%),
-                      #0e1018;
-            --surface: rgba(28, 31, 48, 0.82);
-            --surface-border: rgba(255, 255, 255, 0.08);
-            --bs-body-color: #e7e9f3;
-        }
-
-        body {
-            min-height: 100vh;
-            min-height: 100dvh;
-        }
-        /* Fixed backdrop layer: background-attachment:fixed is broken on iOS
-           Safari, a position:fixed pseudo-element behaves everywhere. */
-        body::before {
-            content: '';
-            position: fixed;
-            inset: 0;
-            z-index: -1;
-            background: var(--app-bg);
-        }
-
-        .navbar.app-nav {
-            background: var(--brand-grad);
-            box-shadow: 0 2px 18px rgba(40, 30, 90, 0.25);
-        }
-        .navbar.app-nav .navbar-brand,
-        .navbar.app-nav .nav-link,
-        .navbar.app-nav .navbar-text { color: #fff !important; }
-        .navbar-brand { font-weight: 700; letter-spacing: .2px; }
-
-        .surface {
-            background: var(--surface);
-            backdrop-filter: blur(10px);
-            border: 1px solid var(--surface-border);
-            border-radius: 18px;
-            box-shadow: 0 12px 40px rgba(25, 20, 60, 0.18);
-        }
-
-        .card { border-radius: 16px; }
-
-        .btn-brand {
-            background: var(--brand-grad);
-            border: none;
-            color: #fff;
-        }
-        .btn-brand:hover { color: #fff; filter: brightness(1.07); }
-
-        .theme-toggle {
-            border: 1px solid rgba(255, 255, 255, 0.5);
-            background: rgba(255, 255, 255, 0.12);
-            color: #fff;
-            width: 38px; height: 38px;
-            border-radius: 50%;
-            display: inline-flex; align-items: center; justify-content: center;
-            transition: background-color .2s ease;
-        }
-        .theme-toggle:hover { background: rgba(255, 255, 255, 0.25); color: #fff; }
-
-        /* Render long words / pasted URLs without breaking the layout. */
-        .message-content { overflow-wrap: anywhere; word-break: break-word; }
-
-        .user-avatar {
-            width: 36px; height: 36px;
-            border-radius: 50%;
-            display: inline-flex; align-items: center; justify-content: center;
-            font-weight: 700; font-size: .85rem; color: #fff;
-            flex-shrink: 0; user-select: none;
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
-            text-transform: uppercase;
-        }
-
-        @media (max-width: 575.98px) {
-            .container { padding-left: 10px; padding-right: 10px; }
-            main.container { padding-top: .75rem !important; padding-bottom: calc(1rem + env(safe-area-inset-bottom)) !important; }
-        }
-    </style>
+    <link href="{% static 'css/app.css' %}" rel="stylesheet">
     {% block extra_head %}{% endblock %}
 </head>
-<body>
-    <nav class="navbar app-nav navbar-expand-lg sticky-top">
+<body class="{% block body_class %}{% endblock %}">
+    <a class="skip-link" href="#main-content">Sari la conținut</a>
+    <nav class="navbar app-nav" aria-label="Navigare principală">
         <div class="container">
-            <a class="navbar-brand" href="{% url 'chat:index' %}">
-                <i class="bi bi-chat-dots-fill"></i> micutu chat
+            <a class="navbar-brand" href="{% url 'chat:index' %}" aria-label="micutu, pagina principală">
+                <svg class="brand-mark" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M4 5h20a8 8 0 0 1 8 8v11a7 7 0 0 1-7 7H14l-9 4V14a9 9 0 0 1-1-9Z" fill="currentColor"/><path d="M11 23V13h4l3 5 3-5h4v10" stroke="var(--paper)" stroke-width="2.6" stroke-linejoin="round"/></svg>
+                <span>micutu<span class="brand-dot">.</span></span>
             </a>
-            <div class="d-flex align-items-center gap-2 ms-auto">
-                <button id="themeToggle" type="button" class="theme-toggle" title="Schimbă tema" aria-label="Schimbă tema">
-                    <i class="bi bi-moon-stars"></i>
+            <a class="nav-section" href="{% url 'chat:index' %}"><i class="bi bi-chat-square-text" aria-hidden="true"></i>Camere</a>
+            <div class="nav-actions">
+                <button id="themeToggle" type="button" class="theme-toggle" title="Schimbă tema" aria-label="Activează tema întunecată">
+                    <i class="bi bi-moon" aria-hidden="true"></i>
                 </button>
                 {% if user.is_authenticated %}
                     <div class="dropdown">
-                        <button type="button" class="btn btn-outline-light btn-sm dropdown-toggle"
-                                data-bs-toggle="dropdown" aria-expanded="false">
-                            <i class="bi bi-person-circle"></i>
-                            <span class="d-none d-sm-inline">{{ user.username }}</span>
+                        <button type="button" class="nav-account dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Meniul contului {{ user.username }}">
+                            <span class="nav-avatar" aria-hidden="true">{{ user.username|slice:":2"|upper }}</span>
+                            <span class="nav-account-name">{{ user.username }}</span>
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="{% url 'chat:profile' %}">
-                                <i class="bi bi-person-badge"></i> Profil &amp; Statistici</a></li>
-                            <li><a class="dropdown-item" href="{% url 'chat:account_export' %}">
-                                <i class="bi bi-download"></i> Exportă datele mele</a></li>
+                            <li><a class="dropdown-item" href="{% url 'chat:profile' %}"><i class="bi bi-person" aria-hidden="true"></i> Profilul meu</a></li>
+                            <li><a class="dropdown-item" href="{% url 'chat:account_export' %}"><i class="bi bi-download" aria-hidden="true"></i> Exportă datele mele</a></li>
                             <li><hr class="dropdown-divider"></li>
-                            <li><a class="dropdown-item" href="{% url 'chat:password_change' %}">
-                                <i class="bi bi-key"></i> Schimbă parola</a></li>
-                            <li><a class="dropdown-item text-danger" href="{% url 'chat:delete_account' %}">
-                                <i class="bi bi-trash"></i> Șterge contul</a></li>
+                            <li><a class="dropdown-item" href="{% url 'chat:password_change' %}"><i class="bi bi-key" aria-hidden="true"></i> Schimbă parola</a></li>
+                            <li><a class="dropdown-item text-danger" href="{% url 'chat:delete_account' %}"><i class="bi bi-trash" aria-hidden="true"></i> Șterge contul</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><form method="post" action="{% url 'chat:logout' %}">{% csrf_token %}<button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Deconectare</button></form></li>
                         </ul>
                     </div>
-                    <form method="post" action="{% url 'chat:logout' %}" class="d-inline">
-                        {% csrf_token %}
-                        <button type="submit" class="btn btn-outline-light btn-sm">
-                            <i class="bi bi-box-arrow-right"></i>
-                            <span class="d-none d-sm-inline">Deconectare</span>
-                        </button>
-                    </form>
                 {% else %}
-                    <a class="btn btn-outline-light btn-sm" href="{% url 'chat:login' %}">
-                        <i class="bi bi-box-arrow-in-right"></i>
-                        <span class="d-none d-sm-inline">Conectare</span>
-                    </a>
-                    <a class="btn btn-light btn-sm" href="{% url 'chat:register' %}">
-                        <i class="bi bi-person-plus"></i>
-                        <span class="d-none d-sm-inline">Cont nou</span>
-                    </a>
+                    <a class="btn btn-outline-secondary btn-sm" href="{% url 'chat:login' %}">Conectare</a>
+                    <a class="btn btn-brand btn-sm" href="{% url 'chat:register' %}">Cont nou</a>
                 {% endif %}
             </div>
         </div>
     </nav>
 
-    <main class="container py-4 py-lg-5">
+    <main id="main-content" class="container app-main" tabindex="-1">
         {% if messages %}
             {% for message in messages %}
                 <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show py-2" role="alert">
@@ -213,6 +110,10 @@
         {% block content %}{% endblock %}
     </main>
 
+    <footer class="container app-footer">
+        <span>micutu. Mai aproape, chiar și de departe.</span>
+        <a href="{% url 'chat:index' %}">Înapoi la camere</a>
+    </footer>
     <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
     <script nonce="{{ csp_nonce }}">
         (function () {
@@ -220,7 +121,10 @@
             var icon = toggle ? toggle.querySelector('i') : null;
             function sync() {
                 var dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-                if (icon) icon.className = dark ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
+                if (icon) icon.className = dark ? 'bi bi-sun' : 'bi bi-moon';
+                if (toggle) toggle.setAttribute('aria-label', dark ? 'Activează tema luminoasă' : 'Activează tema întunecată');
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.content = dark ? '#102b39' : '#2855d9';
             }
             sync();
             if (toggle) {

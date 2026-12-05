@@ -11,7 +11,7 @@ self.addEventListener('fetch', function (e) {
             '<!doctype html><html lang="ro"><meta charset="utf-8">' +
             '<meta name="viewport" content="width=device-width, initial-scale=1">' +
             '<title>Offline</title>' +
-            '<body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#0e1018;color:#e7e9f3;text-align:center">' +
+            '<body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#f1f5f6;color:#183e52;text-align:center">' +
             '<div><h1>Ești offline</h1><p>Reîncearcă atunci când ai din nou conexiune.</p></div></body></html>',
             { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
         );

@@ -6,19 +6,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Eroare de server · micutu</title>
-    <style>
-        body {
-            font-family: system-ui, sans-serif; margin: 0; min-height: 100vh;
-            display: grid; place-items: center; text-align: center;
-            background: #0e1018; color: #e7e9f3;
-        }
-        a { color: #8ea2ff; }
-    </style>
+    <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+    <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
-    <div>
+    <main class="container error-page">
+        <span class="error-code" aria-hidden="true">500.</span>
         <h1>Ceva n-a mers bine</h1>
         <p>Eroare temporară de server. <a href="/">Încearcă din nou</a>.</p>
-    </div>
+    </main>
 </body>
 </html>

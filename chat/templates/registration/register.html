@@ -1,17 +1,15 @@
 {% extends 'chat/base.html' %}
-
-{% block title %}Înregistrare{% endblock %}
-
+{% block title %}Fă-te comod.{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-md-6">
-        <div class="card">
-            <div class="card-header text-center">
-                <h4 class="mb-0">
-                    <i class="bi bi-person-plus"></i> Creează cont
-                </h4>
-            </div>
-            <div class="card-body">
+<div class="auth-layout">
+    <section class="auth-story" aria-label="Bine ai venit pe micutu">
+        <div><h1>Orice prietenie începe cu un salut.</h1><p>O cameră pentru planuri, pentru idei sau doar pentru o seară de povești.</p></div>
+        <span class="speech-note" aria-hidden="true">Salut, tu!</span>
+    </section>
+    <section class="auth-form" aria-labelledby="auth-title">
+        <h2 id="auth-title">Fă-te comod.</h2>
+        <p class="auth-intro">Creează-ți contul și găsește-ți oamenii.</p>
                 {% if rate_error %}
                     <div class="alert alert-danger">
                         <i class="bi bi-exclamation-triangle"></i> {{ rate_error }}
@@ -30,12 +28,12 @@
                     {% csrf_token %}
                     <div class="mb-3">
                         <label for="{{ form.username.id_for_label }}" class="form-label">
-                            <i class="bi bi-person"></i> Nume utilizator
+                            Nume utilizator
                         </label>
                         <input type="text" class="form-control {% if form.username.errors %}is-invalid{% endif %}"
                                name="{{ form.username.html_name }}"
                                id="{{ form.username.id_for_label }}"
-                               value="{{ form.username.value|default:'' }}" required autofocus>
+                               value="{{ form.username.value|default:'' }}" autocomplete="username" maxlength="150" required autofocus>
                         {% for error in form.username.errors %}
                             <div class="invalid-feedback">{{ error }}</div>
                         {% endfor %}
@@ -43,12 +41,12 @@
 
                     <div class="mb-3">
                         <label for="{{ form.email.id_for_label }}" class="form-label">
-                            <i class="bi bi-envelope"></i> Email <small class="text-muted">(opțional)</small>
+                            Email <small class="text-muted">(opțional)
                         </label>
                         <input type="email" class="form-control {% if form.email.errors %}is-invalid{% endif %}"
                                name="{{ form.email.html_name }}"
                                id="{{ form.email.id_for_label }}"
-                               value="{{ form.email.value|default:'' }}">
+                               value="{{ form.email.value|default:'' }}" autocomplete="email">
                         {% for error in form.email.errors %}
                             <div class="invalid-feedback">{{ error }}</div>
                         {% endfor %}
@@ -56,11 +54,11 @@
 
                     <div class="mb-3">
                         <label for="{{ form.password1.id_for_label }}" class="form-label">
-                            <i class="bi bi-lock"></i> Parolă
+                            Parolă
                         </label>
                         <input type="password" class="form-control {% if form.password1.errors %}is-invalid{% endif %}"
                                name="{{ form.password1.html_name }}"
-                               id="{{ form.password1.id_for_label }}" required>
+                               id="{{ form.password1.id_for_label }}" autocomplete="new-password" required>
                         {% for error in form.password1.errors %}
                             <div class="invalid-feedback">{{ error }}</div>
                         {% endfor %}
@@ -71,11 +69,11 @@
 
                     <div class="mb-3">
                         <label for="{{ form.password2.id_for_label }}" class="form-label">
-                            <i class="bi bi-lock-fill"></i> Confirmă parola
+                            Confirmă parola
                         </label>
                         <input type="password" class="form-control {% if form.password2.errors %}is-invalid{% endif %}"
                                name="{{ form.password2.html_name }}"
-                               id="{{ form.password2.id_for_label }}" required>
+                               id="{{ form.password2.id_for_label }}" autocomplete="new-password" required>
                         {% for error in form.password2.errors %}
                             <div class="invalid-feedback">{{ error }}</div>
                         {% endfor %}
@@ -83,20 +81,19 @@
 
                     <div class="d-grid">
                         <button type="submit" class="btn btn-primary">
-                            <i class="bi bi-person-check"></i> Creează cont
+                            Creează cont
                         </button>
                     </div>
                 </form>
 
-                <div class="text-center mt-3">
-                    <p class="text-muted mb-0">
-                        <small>Ai deja cont?
+                <div class="auth-switch">
+                    <p class="mb-0">
+                        Ai deja cont?
                             <a href="{% url 'chat:login' %}">Conectează-te</a>.
-                        </small>
+
                     </p>
                 </div>
-            </div>
-        </div>
-    </div>
+
+    </section>
 </div>
 {% endblock %}

@@ -1,5 +1,9 @@
 # Django
 *.log
+
+# Local browser verification
+/.playwright-cli/
+/output/playwright/
 *.pot
 *.pyc
 __pycache__/

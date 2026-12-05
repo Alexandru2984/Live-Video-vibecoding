@@ -1,16 +1,10 @@
 {% extends 'chat/base.html' %}
-
 {% block title %}Șterge contul{% endblock %}
 {% block meta_robots %}noindex, nofollow{% endblock %}
-
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-md-6">
-        <div class="card border-danger">
-            <div class="card-header text-center">
-                <h4 class="mb-0 text-danger"><i class="bi bi-exclamation-triangle"></i> Șterge contul</h4>
-            </div>
-            <div class="card-body">
+<section class="card account-card"><div class="card-body">
+<h1>Șterge contul</h1><p class="text-body-secondary mb-4">Tu ai controlul asupra datelor tale.</p>
+
                 <p>
                     Contul <strong>{{ user.username }}</strong> și <strong>toate mesajele tale</strong>
                     vor fi șterse definitiv. Această acțiune nu poate fi anulată.
@@ -36,8 +30,6 @@
                         <a href="{% url 'chat:index' %}" class="btn btn-outline-secondary">Renunță</a>
                     </div>
                 </form>
-            </div>
-        </div>
-    </div>
-</div>
+
+</div></section>
 {% endblock %}
