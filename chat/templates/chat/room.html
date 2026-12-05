@@ -1044,6 +1044,12 @@
                 case 'message_deleted': removeMessage(data.id); break;
                 case 'poll_update': renderPollCard(data.poll); break;
                 case 'room_topic': handleRoomTopic(data); break;
+                case 'room_updated':
+                    document.getElementById('roomDescriptionText').textContent = data.description || '';
+                    document.getElementById('roomDescriptionBanner').classList.toggle('d-none', !data.description);
+                    document.getElementById('roomPrivateLock').classList.toggle('d-none', !data.is_private);
+                    handleRoomTopic(data);
+                    break;
                 case 'call_hand': handleCallHand(data); break;
                 case 'member_kicked':
                     stopped = true;

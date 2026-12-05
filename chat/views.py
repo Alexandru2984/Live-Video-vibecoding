@@ -388,6 +388,14 @@ def room_update(request, room_name):
         if chat_room.is_private:
             chat_room.members.add(request.user)
     chat_room.save(update_fields=['description', 'topic', 'is_private'])
+    async_to_sync(get_channel_layer().group_send)(
+        f'chat_{chat_room.name}', {
+            'type': 'room_access_changed',
+            'is_private': chat_room.is_private,
+            'description': chat_room.description,
+            'topic': chat_room.topic,
+        },
+    )
     return JsonResponse({
         'success': True,
         'description': chat_room.description,

@@ -5,10 +5,13 @@ import secrets
 import threading
 import time
 from collections import Counter, defaultdict, deque
+from importlib import import_module
 
+from channels.auth import get_user
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from .models import (
@@ -34,6 +37,7 @@ MAX_SIGNAL_BYTES = 100_000
 # Every inbound type must appear here: an unthrottled type that fans out via
 # group_send lets one client amplify traffic to the whole room.
 RATE_LIMITS = {
+    'frame': (400, 10.0),
     'chat': (RATE_LIMIT_COUNT, RATE_LIMIT_WINDOW),
     'typing': (20, 10.0),
     # SDP renegotiation + trickle ICE bursts across a mesh of peers.
@@ -164,6 +168,36 @@ class ChatConsumer(AsyncWebsocketConsumer):
     # runs for rejected handshakes too, and must not tear down what never existed.
     joined = False
 
+    async def ensure_authorized(self):
+        if getattr(self, '_access_revoked', False):
+            return False
+        if 'session' in self.scope:
+            # Reload the session store: the handshake's cached session survives logout.
+            session_store = import_module(settings.SESSION_ENGINE).SessionStore
+            current = await get_user({
+                'session': session_store(session_key=self.scope['session'].session_key),
+            })
+            if not current.is_authenticated or current.pk != self.user.pk:
+                self._access_revoked = True
+                await self.close(code=4401)
+                return False
+        access = await self.room_access()
+        if not access:
+            self._access_revoked = True
+            await self.close(code=4404 if access is None else 4403)
+            return False
+        return True
+
+    async def dispatch(self, message):
+        # Recheck recipients as well as senders; a formerly public room may now be private.
+        if (
+            self.joined and not message['type'].startswith('websocket.')
+            and message['type'] not in ('room_deleted', 'member_kicked')
+            and not await self.ensure_authorized()
+        ):
+            return
+        await super().dispatch(message)
+
     async def connect(self):
         self.room_name = self.scope['url_route']['kwargs']['room_name']
         self.room_group_name = f'chat_{self.room_name}'
@@ -255,6 +289,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         if text_data is None or len(text_data) > MAX_SIGNAL_BYTES:
             return
+        if self.is_rate_limited('frame'):
+            return
 
         try:
             data = json.loads(text_data)
@@ -262,6 +298,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             logger.debug('Invalid JSON on socket for room %s', self.room_name)
             return
         if not isinstance(data, dict):
+            return
+        if not await self.ensure_authorized():
             return
 
         message_type = data.get('type', 'message')
@@ -641,6 +679,16 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def room_deleted(self, event):
         # Sent by the owner's HTTP delete view; clients navigate away.
         await self.send(text_data=json.dumps({'type': 'room_deleted'}))
+        self._access_revoked = True
+        await self.close(code=4404)
+
+    async def room_access_changed(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'room_updated',
+            'is_private': event['is_private'],
+            'description': event['description'],
+            'topic': event['topic'],
+        }))
 
     async def typing(self, event):
         if event['username'] == self.user.username:
@@ -728,6 +776,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def room_access(self):
         """None: room missing. False: private, not a member. True: welcome."""
+        if not get_user_model().objects.filter(pk=self.user.pk, is_active=True).exists():
+            return False
         room = ChatRoom.objects.filter(name=self.room_name).first()
         if room is None:
             return None

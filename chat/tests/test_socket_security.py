@@ -1,0 +1,122 @@
+from asgiref.sync import async_to_sync, sync_to_async
+from channels.testing import WebsocketCommunicator
+from django.contrib.auth import get_user_model
+from django.test import TransactionTestCase, override_settings
+
+from chat import consumers
+from chat.models import ChatRoom
+from chat.tests.test_consumers import application, drain
+
+User = get_user_model()
+
+
+@override_settings(ALLOWED_HOSTS=['testserver'])
+class SocketAccessSecurityTests(TransactionTestCase):
+    def setUp(self):
+        consumers._room_members.clear()
+        consumers._call_members.clear()
+        consumers._room_peers.clear()
+        self.owner = User.objects.create_user('owner')
+        self.reader = User.objects.create_user('reader')
+        self.room = ChatRoom.objects.create(name='access_test', owner=self.owner)
+
+    async def connect_user(self, user):
+        comm = WebsocketCommunicator(application(), '/ws/chat/access_test/')
+        comm.scope['user'] = user
+        self.assertTrue((await comm.connect())[0])
+        await drain(comm)
+        return comm
+
+    def test_public_to_private_stops_existing_reader_before_next_message(self):
+        async def body():
+            owner = await self.connect_user(self.owner)
+            reader = await self.connect_user(self.reader)
+            await drain(owner)
+            await sync_to_async(ChatRoom.objects.filter(pk=self.room.pk).update)(is_private=True)
+            await owner.send_json_to({'message': 'private after conversion'})
+            output = await reader.receive_output(timeout=1)
+            self.assertEqual(output['type'], 'websocket.close')
+            self.assertEqual(output['code'], 4403)
+            await reader.disconnect()
+            await owner.disconnect()
+        async_to_sync(body)()
+
+    def test_revoked_member_cannot_send_typing_or_call_signals(self):
+        self.room.is_private = True
+        self.room.save()
+        self.room.members.add(self.reader)
+
+        async def body():
+            reader = await self.connect_user(self.reader)
+            await sync_to_async(self.room.members.remove)(self.reader)
+            await reader.send_json_to({'type': 'call_join'})
+            output = await reader.receive_output(timeout=1)
+            self.assertEqual(output['type'], 'websocket.close')
+            self.assertEqual(output['code'], 4403)
+            self.assertFalse(any(consumers._call_members.values()))
+            await reader.disconnect()
+        async_to_sync(body)()
+
+    def test_logout_revokes_an_existing_authenticated_socket(self):
+        from websocket_project.asgi import application as full_application
+        self.client.force_login(self.reader)
+        cookie = self.client.cookies['sessionid'].value
+
+        async def body():
+            reader = WebsocketCommunicator(
+                full_application, '/ws/chat/access_test/', headers=[
+                    (b'origin', b'http://testserver'),
+                    (b'cookie', f'sessionid={cookie}'.encode()),
+                ],
+            )
+            self.assertTrue((await reader.connect())[0])
+            await drain(reader)
+            await sync_to_async(self.client.logout)()
+            await reader.send_json_to({'message': 'must be rejected'})
+            output = await reader.receive_output(timeout=1)
+            self.assertEqual(output['type'], 'websocket.close')
+            self.assertEqual(output['code'], 4401)
+            await reader.disconnect()
+        async_to_sync(body)()
+
+    def test_disabled_user_cannot_keep_reading_a_public_room(self):
+        async def body():
+            owner = await self.connect_user(self.owner)
+            reader = await self.connect_user(self.reader)
+            await drain(owner)
+            await sync_to_async(User.objects.filter(pk=self.reader.pk).update)(is_active=False)
+            await owner.send_json_to({'message': 'after disabling reader'})
+            output = await reader.receive_output(timeout=1)
+            self.assertEqual(output['type'], 'websocket.close')
+            await reader.disconnect()
+            await owner.disconnect()
+        async_to_sync(body)()
+
+    def test_http_privacy_update_evicts_reader_without_waiting_for_chat(self):
+        self.client.force_login(self.owner)
+
+        async def body():
+            reader = await self.connect_user(self.reader)
+            response = await sync_to_async(self.client.post)(
+                '/room/access_test/update/', {'is_private': 'true'},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual((await reader.receive_output(timeout=1))['type'], 'websocket.close')
+            await reader.disconnect()
+        async_to_sync(body)()
+
+    def test_foreign_origin_cannot_use_an_authenticated_cookie(self):
+        from websocket_project.asgi import application as full_application
+        self.client.force_login(self.reader)
+        cookie = self.client.cookies['sessionid'].value
+
+        async def body():
+            reader = WebsocketCommunicator(
+                full_application, '/ws/chat/access_test/', headers=[
+                    (b'origin', b'https://attacker.example'),
+                    (b'cookie', f'sessionid={cookie}'.encode()),
+                ],
+            )
+            self.assertFalse((await reader.connect())[0])
+            await reader.disconnect()
+        async_to_sync(body)()
