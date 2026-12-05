@@ -81,7 +81,7 @@
                     <div class="mb-4">
                         <label for="avatar_color" class="form-label">Culoare avatar <small class="text-body-secondary">(opțional, format #RRGGBB)</small></label>
                         <div class="d-flex align-items-center gap-2">
-                            <input type="color" id="avatar_color_picker" class="form-control form-control-color"
+                            <input type="color" id="avatar_color_picker" aria-label="Alege culoarea avatarului" class="form-control form-control-color"
                                    value="{{ profile.avatar_color|default:'#2855d9' }}">
                             <input type="text" id="avatar_color" name="avatar_color" class="form-control"
                                    maxlength="7" placeholder="#2855d9" value="{{ profile.avatar_color }}">

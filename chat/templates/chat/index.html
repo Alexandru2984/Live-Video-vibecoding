@@ -48,7 +48,7 @@
                         <span class="room-last-active"><time datetime="{{ room.last_activity|default:room.created_at|date:'c' }}">{{ room.last_activity|default:room.created_at|date:"d M, H:i" }}</time></span>
                     </div>
                 </div>
-                <a class="room-enter" href="{% url 'chat:room' room.name %}" aria-label="Intră în camera {{ room.name }}">Intră</a>
+                <a class="room-enter" href="{% url 'chat:room' room.name %}" aria-label="Intră în conversația {{ room.display_name }}">Intră</a>
             </article>
             {% empty %}
             <div class="directory-empty"><h3>E liniște pe aici.</h3><p>{% if user.is_authenticated %}Creează prima cameră și invită pe cineva la o vorbă.{% else %}Creează un cont și deschide prima cameră pentru prietenii tăi.{% endif %}</p></div>

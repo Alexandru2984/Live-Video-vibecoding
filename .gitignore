@@ -27,6 +27,7 @@ deploy/
 *.service
 
 # IDE
+.claude/
 .vscode/
 .idea/
 *.swp

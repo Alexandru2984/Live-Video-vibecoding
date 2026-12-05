@@ -18,43 +18,43 @@
 <header class="room-heading d-flex align-items-center justify-content-between flex-wrap gap-3">
     <div class="d-flex align-items-center gap-2 min-w-0">
         <a href="{% url 'chat:index' %}" class="btn btn-sm btn-outline-secondary" title="Înapoi la camere" aria-label="Înapoi la camere">
-            <i class="bi bi-arrow-left"></i>
+            <i aria-hidden="true" class="bi bi-arrow-left"></i>
         </a>
         <div class="min-w-0">
             <h1 class="room-heading-title mb-0">
                 <i class="bi {% if chat_room.is_direct %}bi-chat-left-text{% else %}bi-hash{% endif %} text-primary" aria-hidden="true"></i>{{ room_title }}
                 <span id="roomPrivateLock" class="{% if not chat_room.is_private %}d-none{% endif %}">
-                    <i class="bi bi-lock-fill text-warning fs-6" title="Cameră privată"></i>
+                    <i aria-hidden="true" class="bi bi-lock-fill text-warning fs-6" title="Cameră privată"></i>
                 </span>
             </h1>
         </div>
-        <span class="badge text-bg-success" id="connectionStatus"><i class="bi bi-wifi"></i> Conectat</span>
+        <span class="badge text-bg-success" id="connectionStatus"><i aria-hidden="true" class="bi bi-wifi"></i> Conectat</span>
     </div>
 
     <div class="d-flex align-items-center gap-1 flex-wrap">
         <button id="toggleSearchBtn" type="button" class="btn btn-sm btn-outline-secondary" title="Caută în mesaje" aria-label="Caută în mesaje">
-            <i class="bi bi-search"></i> <span class="d-none d-md-inline">Caută</span>
+            <i aria-hidden="true" class="bi bi-search"></i> <span class="d-none d-md-inline">Caută</span>
         </button>
         <button id="togglePinnedBtn" type="button" class="btn btn-sm btn-outline-warning" title="Mesaje fixate" aria-label="Mesaje fixate">
-            <i class="bi bi-pin-angle-fill"></i>
+            <i aria-hidden="true" class="bi bi-pin-angle-fill"></i>
             <span id="pinnedCountBadge">{{ pinned_messages|length }}</span>
         </button>
         <div class="dropdown d-inline-block">
             <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
                     data-bs-toggle="dropdown" aria-expanded="false" title="Exportă conversația" aria-label="Exportă conversația">
-                <i class="bi bi-download"></i>
+                <i aria-hidden="true" class="bi bi-download"></i>
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
                 <li><a class="dropdown-item small" href="{% url 'chat:room_export' room_name %}?format=txt">
-                    <i class="bi bi-file-earmark-text"></i> Transcript (.txt)</a></li>
+                    <i aria-hidden="true" class="bi bi-file-earmark-text"></i> Transcript (.txt)</a></li>
                 <li><a class="dropdown-item small" href="{% url 'chat:room_export' room_name %}?format=json">
-                    <i class="bi bi-filetype-json"></i> Arhivă (.json)</a></li>
+                    <i aria-hidden="true" class="bi bi-filetype-json"></i> Arhivă (.json)</a></li>
             </ul>
         </div>
         <button id="mobileSidebarBtn" type="button" class="btn btn-sm btn-outline-primary d-lg-none"
                 data-bs-toggle="collapse" data-bs-target="#sidebarColumn" aria-expanded="false"
                 title="Utilizatori online și setări" aria-label="Utilizatori online și setări">
-            <i class="bi bi-people-fill"></i> <span id="mobileOnlineCount">1</span>
+            <i aria-hidden="true" class="bi bi-people-fill"></i> <span id="mobileOnlineCount">1</span>
         </button>
 
         {% if chat_room.owner_id == user.id %}
@@ -62,15 +62,15 @@
                 {% csrf_token %}
                 {% if chat_room.is_private and not chat_room.is_direct %}
                 <button id="inviteBtn" type="button" class="btn btn-sm btn-outline-primary" title="Copiază link de invitație" aria-label="Copiază link de invitație">
-                    <i class="bi bi-link-45deg"></i> <span class="d-none d-sm-inline">Invită</span>
+                    <i aria-hidden="true" class="bi bi-link-45deg"></i> <span class="d-none d-sm-inline">Invită</span>
                 </button>
                 {% endif %}
                 <button id="manageRoomBtn" type="button" class="btn btn-sm btn-outline-secondary"
                         data-bs-toggle="modal" data-bs-target="#manageRoomModal" title="Setări cameră & membri" aria-label="Setări cameră & membri">
-                    <i class="bi bi-gear"></i>
+                    <i aria-hidden="true" class="bi bi-gear"></i>
                 </button>
                 <button id="deleteRoomBtn" type="button" class="btn btn-sm btn-outline-danger" title="Șterge camera" aria-label="Șterge camera">
-                    <i class="bi bi-trash"></i>
+                    <i aria-hidden="true" class="bi bi-trash"></i>
                 </button>
             </span>
         {% endif %}
@@ -78,10 +78,10 @@
 </header>
 
 <div id="roomDescriptionBanner" class="room-description-banner {% if not chat_room.description %}d-none{% endif %}">
-    <i class="bi bi-info-circle"></i> <span id="roomDescriptionText">{{ chat_room.description }}</span>
+    <i aria-hidden="true" class="bi bi-info-circle"></i> <span id="roomDescriptionText">{{ chat_room.description }}</span>
 </div>
 <div id="roomTopicBanner" class="alert alert-warning py-1 px-3 small mb-2 d-flex align-items-center justify-content-between {% if not chat_room.topic %}d-none{% endif %}">
-    <div><i class="bi bi-megaphone-fill me-1"></i> <strong>Topic:</strong> <span id="roomTopicText">{{ chat_room.topic }}</span></div>
+    <div><i aria-hidden="true" class="bi bi-megaphone-fill me-1"></i> <strong>Topic:</strong> <span id="roomTopicText">{{ chat_room.topic }}</span></div>
 </div>
 <div id="pollsContainer" class="mb-2 d-flex flex-column gap-2"></div>
 
@@ -99,10 +99,10 @@
                 ✋ <span class="d-none d-sm-inline">Ridică mâna</span>
             </button>
             <button id="joinAudioOnlyBtn" type="button" class="btn btn-sm btn-outline-success" title="Intră doar cu microfonul (fără cameră)" aria-label="Intră doar cu microfonul (fără cameră)">
-                <i class="bi bi-headphones"></i> Doar voce
+                <i aria-hidden="true" class="bi bi-headphones"></i> Doar voce
             </button>
             <button id="toggleCall" class="btn btn-sm btn-brand">
-                <i class="bi bi-camera-video"></i> Intră în apel
+                <i aria-hidden="true" class="bi bi-camera-video"></i> Intră în apel
             </button>
             {% endif %}
         </div>
@@ -112,12 +112,12 @@
             <div class="video-tile" id="localTile" hidden>
                 <video id="localVideo" autoplay muted playsinline></video>
                 <div class="video-label">
-                    <span><i class="bi bi-person-circle"></i> Tu</span>
+                    <span><i aria-hidden="true" class="bi bi-person-circle"></i> Tu</span>
                     <span class="d-flex gap-1">
-                        <button id="toggleAudio" class="btn btn-sm btn-light" title="Microfon" aria-label="Microfon"><i class="bi bi-mic"></i></button>
-                        <button id="toggleVideoCamera" class="btn btn-sm btn-light" title="Cameră" aria-label="Cameră"><i class="bi bi-camera-video"></i></button>
-                        <button id="toggleScreen" class="btn btn-sm btn-light" title="Partajează ecranul" aria-label="Partajează ecranul"><i class="bi bi-display"></i></button>
-                        <button id="fullscreenLocal" class="btn btn-sm btn-light" title="Ecran complet" aria-label="Ecran complet"><i class="bi bi-arrows-fullscreen"></i></button>
+                        <button id="toggleAudio" class="btn btn-sm btn-light" title="Microfon" aria-label="Microfon"><i aria-hidden="true" class="bi bi-mic"></i></button>
+                        <button id="toggleVideoCamera" class="btn btn-sm btn-light" title="Cameră" aria-label="Cameră"><i aria-hidden="true" class="bi bi-camera-video"></i></button>
+                        <button id="toggleScreen" class="btn btn-sm btn-light" title="Partajează ecranul" aria-label="Partajează ecranul"><i aria-hidden="true" class="bi bi-display"></i></button>
+                        <button id="fullscreenLocal" class="btn btn-sm btn-light" title="Ecran complet" aria-label="Ecran complet"><i aria-hidden="true" class="bi bi-arrows-fullscreen"></i></button>
                     </span>
                 </div>
             </div>
@@ -132,7 +132,7 @@
     <div class="col-lg-9">
         <div class="card chat-card">
             <div class="card-header bg-transparent d-flex justify-content-between align-items-center py-2">
-                <span class="fw-semibold"><i class="bi bi-chat-dots text-primary"></i> Conversație</span>
+                <span class="fw-semibold"><i aria-hidden="true" class="bi bi-chat-dots text-primary"></i> Conversație</span>
                 <div class="d-flex align-items-center gap-2">
                     <small class="text-body-secondary d-none d-sm-inline"><code>/help</code> pentru scurtături</small>
                     <span class="badge text-bg-primary" id="userCount">1 online</span>
@@ -142,7 +142,7 @@
             <!-- In-room search collapsible bar -->
             <div id="searchPanel" class="border-bottom p-2 bg-body-tertiary d-none">
                 <div class="input-group input-group-sm">
-                    <span class="input-group-text bg-transparent"><i class="bi bi-search"></i></span>
+                    <span class="input-group-text bg-transparent"><i aria-hidden="true" class="bi bi-search"></i></span>
                     <input type="search" id="roomSearchInput" class="form-control"
                            placeholder="Caută în conversație…" aria-label="Caută în conversație" autocomplete="off" maxlength="100">
                     <button type="button" aria-label="Închide căutarea" id="closeSearchBtn" class="btn btn-outline-secondary">&times;</button>
@@ -153,14 +153,14 @@
             <!-- Pinned messages collapsible banner -->
             <div id="pinnedPanel" class="pinned-banner p-2 small {% if not pinned_messages %}d-none{% endif %}">
                 <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong class="text-warning-emphasis"><i class="bi bi-pin-angle-fill"></i> Mesaje fixate</strong>
+                    <strong class="text-warning-emphasis"><i aria-hidden="true" class="bi bi-pin-angle-fill"></i> Mesaje fixate</strong>
                     <button type="button" id="hidePinnedBtn" class="btn-close btn-sm" aria-label="Ascunde"></button>
                 </div>
                 <div id="pinnedList" class="d-flex flex-column gap-1">
                     {% for pm in pinned_messages %}
                     <div class="d-flex align-items-center justify-content-between gap-2 px-2 py-1 rounded bg-body-tertiary pinned-item"
                          data-pin-id="{{ pm.id }}">
-                        <div class="text-truncate" role="button" data-jump-id="{{ pm.id }}">
+                        <div class="text-truncate" role="button" tabindex="0" data-jump-id="{{ pm.id }}">
                             <strong>{{ pm.user.username }}:</strong>
                             <span>{{ pm.content|truncatechars:120 }}</span>
                         </div>
@@ -176,7 +176,7 @@
             <div class="card-body p-0 position-relative">
                 <div id="loadMoreWrap" class="text-center py-2 d-none">
                     <button id="loadMore" class="btn btn-sm btn-outline-secondary">
-                        <i class="bi bi-arrow-up"></i> Mesaje mai vechi
+                        <i aria-hidden="true" class="bi bi-arrow-up"></i> Mesaje mai vechi
                     </button>
                 </div>
 
@@ -199,23 +199,23 @@
                                         <strong class="me-1">{{ message.user.username }}</strong>
                                         <small class="text-body-secondary">{{ message.timestamp|date:"H:i" }}</small>
                                         <small class="text-body-secondary fst-italic edited-tag {% if not message.edited_at %}d-none{% endif %}">(editat)</small>
-                                        <i class="bi bi-pin-angle-fill text-warning small pin-tag {% if not message.is_pinned %}d-none{% endif %}" title="Mesaj fixat"></i>
+                                        <i aria-hidden="true" class="bi bi-pin-angle-fill text-warning small pin-tag {% if not message.is_pinned %}d-none{% endif %}" title="Mesaj fixat"></i>
 
                                         <span class="msg-actions ms-auto">
                                             <button type="button" class="msg-action-btn msg-reply-btn" title="Răspunde" aria-label="Răspunde">
-                                                <i class="bi bi-reply"></i>
+                                                <i aria-hidden="true" class="bi bi-reply"></i>
                                             </button>
                                             <button type="button" class="msg-action-btn msg-react-btn" title="Reacționează" aria-label="Reacționează">
-                                                <i class="bi bi-emoji-smile"></i>
+                                                <i aria-hidden="true" class="bi bi-emoji-smile"></i>
                                             </button>
                                             {% if message.user_id == user.id %}
                                                 <button type="button" class="msg-action-btn msg-edit-btn" title="Editează mesajul" aria-label="Editează mesajul">
-                                                    <i class="bi bi-pencil"></i>
+                                                    <i aria-hidden="true" class="bi bi-pencil"></i>
                                                 </button>
                                             {% endif %}
                                             {% if chat_room.owner_id == user.id or user.is_staff %}
                                                 <button type="button" class="msg-action-btn msg-pin-btn" title="Fixează / eliberează mesajul" aria-label="Fixează mesajul">
-                                                    <i class="bi bi-pin-angle"></i>
+                                                    <i aria-hidden="true" class="bi bi-pin-angle"></i>
                                                 </button>
                                             {% endif %}
                                             {% if message.user_id == user.id %}
@@ -225,8 +225,8 @@
                                     </div>
 
                                     {% if message.reply_to %}
-                                        <div class="reply-quote" data-jump-id="{{ message.reply_to.id }}">
-                                            <i class="bi bi-reply-fill"></i>
+                                        <div class="reply-quote" role="button" tabindex="0" data-jump-id="{{ message.reply_to.id }}">
+                                            <i aria-hidden="true" class="bi bi-reply-fill"></i>
                                             <strong>@{{ message.reply_to.user.username }}:</strong>
                                             <span class="text-truncate">{{ message.reply_to.content|truncatechars:100 }}</span>
                                         </div>
@@ -241,7 +241,7 @@
                 </div>
 
                 <button id="unreadPill" type="button" class="btn btn-brand btn-sm unread-pill d-none">
-                    <i class="bi bi-arrow-down-circle"></i> <span id="unreadPillText">Mesaje noi</span>
+                    <i aria-hidden="true" class="bi bi-arrow-down-circle"></i> <span id="unreadPillText">Mesaje noi</span>
                 </button>
 
                 <div id="typingIndicator" class="typing-indicator px-3 small text-body-secondary"></div>
@@ -252,7 +252,7 @@
                     <!-- Active Reply or Edit context banner -->
                     <div id="composeContextBar" class="compose-context d-none">
                         <div class="text-truncate">
-                            <i id="composeContextIcon" class="bi bi-reply-fill text-primary me-1"></i>
+                            <i aria-hidden="true" id="composeContextIcon" class="bi bi-reply-fill text-primary me-1"></i>
                             <strong id="composeContextLabel">Răspunzi:</strong>
                             <span id="composeContextText" class="text-body-secondary ms-1"></span>
                         </div>
@@ -264,22 +264,22 @@
 
                     <div class="input-group">
                         <button class="btn btn-outline-secondary" type="button" id="emojiBtn" title="Emoji" aria-label="Emoji">
-                            <i class="bi bi-emoji-smile"></i>
+                            <i aria-hidden="true" class="bi bi-emoji-smile"></i>
                         </button>
                         <button class="btn btn-outline-secondary" type="button" id="openPollModalBtn"
                                 data-bs-toggle="modal" data-bs-target="#createPollModal" title="Creează sondaj live" aria-label="Creează sondaj live">
-                            <i class="bi bi-bar-chart-fill"></i>
+                            <i aria-hidden="true" class="bi bi-bar-chart-fill"></i>
                         </button>
                         <input type="text" id="chat-message-input" class="form-control"
                                placeholder="Scrie ceva…" aria-label="Mesajul tău" autocomplete="off" maxlength="2000">
                         <button class="btn btn-brand" type="button" id="chat-message-submit" aria-label="Trimite mesajul">
-                            <i class="bi bi-send"></i><span class="d-none d-sm-inline"> Trimite</span>
+                            <i aria-hidden="true" class="bi bi-send"></i><span class="d-none d-sm-inline"> Trimite</span>
                         </button>
                     </div>
                     <div id="emojiPanel" class="emoji-panel d-none"></div>
                 {% else %}
                     <div class="alert alert-warning mb-0 py-2">
-                        <i class="bi bi-exclamation-triangle"></i>
+                        <i aria-hidden="true" class="bi bi-exclamation-triangle"></i>
                         Trebuie să te <a href="{% url 'chat:login' %}">conectezi</a> pentru a trimite mesaje.
                     </div>
                 {% endif %}
@@ -323,7 +323,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="manageRoomModalLabel">
-                    <i class="bi bi-gear"></i> Administrare #{{ room_name }}
+                    <i aria-hidden="true" class="bi bi-gear"></i> Administrare #{{ room_name }}
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Închide"></button>
             </div>
@@ -342,32 +342,34 @@
                         <input class="form-check-input" type="checkbox" id="editRoomPrivate" name="is_private" {% if chat_room.is_private %}checked{% endif %} {% if chat_room.is_direct %}disabled{% endif %}>
                         {% if chat_room.is_direct %}<input type="hidden" name="is_private" value="on">{% endif %}
                         <label class="form-check-label" for="editRoomPrivate">
-                            <i class="bi bi-lock"></i> Cameră privată (acces doar pe bază de invitație)
+                            <i aria-hidden="true" class="bi bi-lock"></i> Cameră privată (acces doar pe bază de invitație)
                         </label>
                     </div>
                     <button type="submit" class="btn btn-brand btn-sm">
-                        <i class="bi bi-check2"></i> Salvează setările
+                        <i aria-hidden="true" class="bi bi-check2"></i> Salvează setările
                     </button>
                 </form>
 
+                {% if not chat_room.is_direct %}
                 <hr>
-                <h6><i class="bi bi-link-45deg"></i> Securitate invitații</h6>
+                <h6><i aria-hidden="true" class="bi bi-link-45deg"></i> Securitate invitații</h6>
                 <p class="small text-body-secondary mb-2">
                     Dacă un link de invitație a fost distribuit neautorizat, îl poți invalida instantaneu (Versiune curentă: <strong id="inviteVersionLabel">{{ chat_room.invite_version }}</strong>).
                 </p>
                 <button type="button" id="revokeInvitesBtn" class="btn btn-sm btn-outline-warning">
-                    <i class="bi bi-shield-x"></i> Revocă toate linkurile de invitație
+                    <i aria-hidden="true" class="bi bi-shield-x"></i> Revocă toate linkurile de invitație
                 </button>
+                {% endif %}
 
                 {% if chat_room.is_private and not chat_room.is_direct %}
                 <hr>
-                <h6><i class="bi bi-people"></i> Membri invitați ({{ room_members|length }})</h6>
+                <h6><i aria-hidden="true" class="bi bi-people"></i> Membri invitați ({{ room_members|length }})</h6>
                 <ul class="list-group list-group-flush small" id="membersManageList">
                     {% for member in room_members %}
                     <li class="list-group-item d-flex justify-content-between align-items-center px-0" data-member="{{ member.username }}">
-                        <span><i class="bi bi-person"></i> {{ member.username }}</span>
+                        <span><i aria-hidden="true" class="bi bi-person"></i> {{ member.username }}</span>
                         <button type="button" class="btn btn-sm btn-outline-danger kick-member-btn" data-username="{{ member.username }}">
-                            <i class="bi bi-person-x"></i> Elimină
+                            <i aria-hidden="true" class="bi bi-person-x"></i> Elimină
                         </button>
                     </li>
                     {% empty %}
@@ -391,7 +393,7 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="createPollModalLabel"><i class="bi bi-bar-chart-fill text-primary"></i> Creează sondaj live</h5>
+                <h5 class="modal-title" id="createPollModalLabel"><i aria-hidden="true" class="bi bi-bar-chart-fill text-primary"></i> Creează sondaj live</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Închide"></button>
             </div>
             <div class="modal-body">
@@ -403,14 +405,14 @@
                     </div>
                     <div class="mb-2">
                         <label class="form-label">Opțiuni (2 - 4)</label>
-                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 1" required>
-                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 2" required>
-                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 3 (opțional)">
-                        <input type="text" class="form-control form-control-sm poll-opt-input" maxlength="120" placeholder="Opțiunea 4 (opțional)">
+                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 1" aria-label="Opțiunea 1" required>
+                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 2" aria-label="Opțiunea 2" required>
+                        <input type="text" class="form-control form-control-sm mb-2 poll-opt-input" maxlength="120" placeholder="Opțiunea 3 (opțional)" aria-label="Opțiunea 3 (opțional)">
+                        <input type="text" class="form-control form-control-sm poll-opt-input" maxlength="120" placeholder="Opțiunea 4 (opțional)" aria-label="Opțiunea 4 (opțional)">
                     </div>
                     <div class="d-grid mt-3">
                         <button type="submit" class="btn btn-brand">
-                            <i class="bi bi-send"></i> Publică sondajul în cameră
+                            <i aria-hidden="true" class="bi bi-send"></i> Publică sondajul în cameră
                         </button>
                     </div>
                 </form>
@@ -437,10 +439,10 @@
                 </div>
                 <div class="d-grid gap-2">
                     <button type="button" id="modalMentionBtn" class="btn btn-sm btn-outline-primary" data-bs-dismiss="modal">
-                        <i class="bi bi-at"></i> Menționează în cameră
+                        <i aria-hidden="true" class="bi bi-at"></i> Menționează în cameră
                     </button>
                     <button type="button" id="modalDmBtn" class="btn btn-sm btn-brand">
-                        <i class="bi bi-chat-heart"></i> Mesaj privat (DM)
+                        <i aria-hidden="true" class="bi bi-chat-heart"></i> Mesaj privat (DM)
                     </button>
                 </div>
             </div>
@@ -490,7 +492,8 @@
     let activeEditId = null;
     let onlineUsersList = [];
     let unreadCount = 0;
-    const baseTitle = '#' + roomName + ' · micutu';
+    const displayRoomName = "{{ room_title|escapejs }}";
+    const baseTitle = '{% if not chat_room.is_direct %}#{% endif %}' + displayRoomName + ' · micutu';
 
     // ---- deterministic user avatar color ----------------------------------
     const AVATAR_PALETTE = [
@@ -507,6 +510,7 @@
     function makeAvatarNode(username, specialIcon) {
         const div = document.createElement('div');
         div.className = 'user-avatar';
+        div.setAttribute('aria-hidden', 'true');
         if (specialIcon) {
             div.style.background = '#64748b';
             const i = document.createElement('i');
@@ -768,24 +772,24 @@
 
             const replyBtn = document.createElement('button');
             replyBtn.type = 'button'; replyBtn.className = 'msg-action-btn msg-reply-btn';
-            replyBtn.title = 'Răspunde'; replyBtn.innerHTML = '<i class="bi bi-reply"></i>';
+            replyBtn.title = 'Răspunde'; replyBtn.innerHTML = '<i aria-hidden="true" class="bi bi-reply"></i>';
             actions.appendChild(replyBtn);
 
             const reactBtn = document.createElement('button');
             reactBtn.type = 'button'; reactBtn.className = 'msg-action-btn msg-react-btn';
-            reactBtn.title = 'Reacționează'; reactBtn.innerHTML = '<i class="bi bi-emoji-smile"></i>';
+            reactBtn.title = 'Reacționează'; reactBtn.innerHTML = '<i aria-hidden="true" class="bi bi-emoji-smile"></i>';
             actions.appendChild(reactBtn);
 
             if (data.username === userName) {
                 const editBtn = document.createElement('button');
                 editBtn.type = 'button'; editBtn.className = 'msg-action-btn msg-edit-btn';
-                editBtn.title = 'Editează mesajul'; editBtn.innerHTML = '<i class="bi bi-pencil"></i>';
+                editBtn.title = 'Editează mesajul'; editBtn.innerHTML = '<i aria-hidden="true" class="bi bi-pencil"></i>';
                 actions.appendChild(editBtn);
             }
             if (isRoomOwnerOrStaff) {
                 const pinBtn = document.createElement('button');
                 pinBtn.type = 'button'; pinBtn.className = 'msg-action-btn msg-pin-btn';
-                pinBtn.title = 'Fixează / eliberează mesajul'; pinBtn.innerHTML = '<i class="bi bi-pin-angle"></i>';
+                pinBtn.title = 'Fixează / eliberează mesajul'; pinBtn.innerHTML = '<i aria-hidden="true" class="bi bi-pin-angle"></i>';
                 actions.appendChild(pinBtn);
             }
             if (data.username === userName) {
@@ -830,6 +834,9 @@
         if (data.reactions && data.reactions.length) {
             renderReactionsOnNode(el, data.reactions);
         }
+        el.querySelectorAll('button[title]').forEach(function (button) {
+            button.setAttribute('aria-label', button.title);
+        });
         return el;
     }
 
@@ -890,7 +897,7 @@
         if (!('Notification' in window) || Notification.permission !== 'granted') return;
         if (!document.hidden && !mentionedMe) return;
         try {
-            const title = (mentionedMe ? '🔔 Te-a menționat în #' : '#') + roomName + ' · ' + data.username;
+            const title = (mentionedMe ? '🔔 Te-a menționat în ' : '') + displayRoomName + ' · ' + data.username;
             new Notification(title, { body: data.message || '' });
         } catch (e) {}
     }
@@ -906,15 +913,19 @@
         users.forEach(function (u) {
             const li = document.createElement('li');
             li.className = 'list-group-item bg-transparent d-flex align-items-center gap-2 py-2';
-            li.style.cursor = 'pointer';
+            const trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.className = 'presence-user';
+            trigger.setAttribute('aria-label', 'Deschide profilul lui ' + u);
             const dot = document.createElement('span'); dot.className = 'online-dot';
             const av = makeAvatarNode(u);
             av.style.width = '26px'; av.style.height = '26px'; av.style.fontSize = '.72rem';
             const name = document.createElement('span');
             name.className = 'text-truncate';
             name.textContent = u + (u === userName ? ' (tu)' : '');
-            li.append(dot, av, name);
-            li.addEventListener('click', function () {
+            trigger.append(dot, av, name);
+            li.appendChild(trigger);
+            trigger.addEventListener('click', function () {
                 openUserProfile(u);
             });
             userList.appendChild(li);
@@ -988,6 +999,7 @@
             const textWrap = document.createElement('div');
             textWrap.className = 'text-truncate';
             textWrap.setAttribute('role', 'button');
+            textWrap.tabIndex = 0;
             textWrap.dataset.jumpId = data.id;
             const uEl = document.createElement('strong');
             uEl.textContent = (data.username || '') + ': ';
@@ -1429,6 +1441,12 @@
         if (body) body.appendChild(picker);
     }
 
+    chatLog.addEventListener('keydown', function (event) {
+        if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-jump-id]')) {
+            event.preventDefault();
+            event.target.click();
+        }
+    });
     chatLog.addEventListener('click', function (e) {
         const jumpEl = e.target.closest('[data-jump-id]');
         if (jumpEl) {
@@ -1467,6 +1485,12 @@
         });
     }
     if (pinnedList) {
+        pinnedList.addEventListener('keydown', function (event) {
+            if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-jump-id]')) {
+                event.preventDefault();
+                event.target.click();
+            }
+        });
         pinnedList.addEventListener('click', function (e) {
             const unpinBtn = e.target.closest('.unpin-btn');
             if (unpinBtn) {
@@ -1606,7 +1630,7 @@
         fsBtn.type = 'button';
         fsBtn.className = 'btn btn-sm btn-light';
         fsBtn.title = 'Ecran complet';
-        fsBtn.innerHTML = '<i class="bi bi-arrows-fullscreen"></i>';
+        fsBtn.innerHTML = '<i aria-hidden="true" class="bi bi-arrows-fullscreen"></i>';
         fsBtn.addEventListener('click', function () { toggleFullscreen(tile); });
         label.append(span, fsBtn);
         tile.append(v, label);
@@ -1769,14 +1793,14 @@
 
     function updateCallUI() {
         if (inCall) {
-            toggleCallBtn.innerHTML = '<i class="bi bi-telephone-x"></i> Ieși din apel';
+            toggleCallBtn.innerHTML = '<i aria-hidden="true" class="bi bi-telephone-x"></i> Ieși din apel';
             toggleCallBtn.className = 'btn btn-sm btn-danger';
             if (joinAudioOnlyBtn) joinAudioOnlyBtn.classList.add('d-none');
             if (toggleHandBtn) toggleHandBtn.classList.remove('d-none');
             videoStatus.textContent = 'În apel'; videoStatus.className = 'badge text-bg-success';
             toggleAudioBtn.disabled = false; toggleVideoCameraBtn.disabled = false;
         } else {
-            toggleCallBtn.innerHTML = '<i class="bi bi-camera-video"></i> Intră în apel';
+            toggleCallBtn.innerHTML = '<i aria-hidden="true" class="bi bi-camera-video"></i> Intră în apel';
             toggleCallBtn.className = 'btn btn-sm btn-brand';
             if (joinAudioOnlyBtn) joinAudioOnlyBtn.classList.remove('d-none');
             if (toggleHandBtn) toggleHandBtn.classList.add('d-none');
@@ -1975,7 +1999,7 @@
         if (t) {
             t.enabled = !t.enabled;
             toggleAudioBtn.className = 'btn btn-sm ' + (t.enabled ? 'btn-light' : 'btn-danger');
-            toggleAudioBtn.innerHTML = '<i class="bi ' + (t.enabled ? 'bi-mic' : 'bi-mic-mute') + '"></i>';
+            toggleAudioBtn.innerHTML = '<i aria-hidden="true" class="bi ' + (t.enabled ? 'bi-mic' : 'bi-mic-mute') + '"></i>';
         }
     });
     if (toggleVideoCameraBtn) toggleVideoCameraBtn.addEventListener('click', function () {
@@ -1984,7 +2008,7 @@
         if (t) {
             t.enabled = !t.enabled;
             toggleVideoCameraBtn.className = 'btn btn-sm ' + (t.enabled ? 'btn-light' : 'btn-danger');
-            toggleVideoCameraBtn.innerHTML = '<i class="bi ' + (t.enabled ? 'bi-camera-video' : 'bi-camera-video-off') + '"></i>';
+            toggleVideoCameraBtn.innerHTML = '<i aria-hidden="true" class="bi ' + (t.enabled ? 'bi-camera-video' : 'bi-camera-video-off') + '"></i>';
         }
     });
     if (toggleScreenBtn) {
@@ -2025,7 +2049,7 @@
                 if (!j.success) { showError(j.error || 'Nu am putut genera invitația.'); return; }
                 await navigator.clipboard.writeText(j.invite_url);
                 const original = inviteBtn.innerHTML;
-                inviteBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> Copiat!';
+                inviteBtn.innerHTML = '<i aria-hidden="true" class="bi bi-clipboard-check"></i> Copiat!';
                 setTimeout(function () { inviteBtn.innerHTML = original; }, 2000);
             } catch (e) { showError('Nu am putut copia linkul.'); }
         });
