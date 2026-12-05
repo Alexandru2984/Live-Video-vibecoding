@@ -27,6 +27,7 @@ from django.views.decorators.http import require_http_methods
 
 from .consumers import _presence_list
 from .forms import RegistrationForm
+from .groups import room_group_name
 from .models import ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, UserProfile
 
 # How many messages a history page returns.
@@ -105,7 +106,7 @@ def index(request):
     )
     for r in room_list:
         r.display_name = r.display_name_for(request.user)
-        r.online_users = _presence_list(f'chat_{r.name}')
+        r.online_users = _presence_list(room_group_name(r.name))
         r.online_count = len(r.online_users)
     return render(request, 'chat/index.html', {'rooms': room_list})
 
@@ -356,7 +357,7 @@ def room_kick_member(request, room_name):
         )
     chat_room.members.remove(target)
     async_to_sync(get_channel_layer().group_send)(
-        f'chat_{chat_room.name}',
+        room_group_name(chat_room.name),
         {'type': 'member_kicked', 'username': target.username},
     )
     return JsonResponse({'success': True, 'username': target.username})
@@ -389,7 +390,7 @@ def room_update(request, room_name):
             chat_room.members.add(request.user)
     chat_room.save(update_fields=['description', 'topic', 'is_private'])
     async_to_sync(get_channel_layer().group_send)(
-        f'chat_{chat_room.name}', {
+        room_group_name(chat_room.name), {
             'type': 'room_access_changed',
             'is_private': chat_room.is_private,
             'description': chat_room.description,
@@ -586,7 +587,7 @@ def room_delete(request, room_name):
             {'success': False, 'error': 'Doar proprietarul poate șterge camera.'}, status=403)
     # Tell connected clients first; their sockets survive until they navigate.
     async_to_sync(get_channel_layer().group_send)(
-        f'chat_{chat_room.name}', {'type': 'room_deleted'},
+        room_group_name(chat_room.name), {'type': 'room_deleted'},
     )
     chat_room.delete()
     return JsonResponse({'success': True})
@@ -844,7 +845,7 @@ def delete_account(request):
             channel_layer = get_channel_layer()
             for rname in private_rooms:
                 async_to_sync(channel_layer.group_send)(
-                    f'chat_{rname}', {'type': 'room_deleted'},
+                    room_group_name(rname), {'type': 'room_deleted'},
                 )
             ChatRoom.objects.filter(owner=user, is_private=True).delete()
             logout(request)

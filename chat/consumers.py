@@ -14,6 +14,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from .groups import room_group_name
 from .models import (
     ALLOWED_REACTIONS,
     ChatRoom,
@@ -200,7 +201,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def connect(self):
         self.room_name = self.scope['url_route']['kwargs']['room_name']
-        self.room_group_name = f'chat_{self.room_name}'
+        self.room_group_name = room_group_name(self.room_name)
         self.user = self.scope.get('user')
         self._buckets = {}
 

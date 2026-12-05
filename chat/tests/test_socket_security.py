@@ -151,3 +151,17 @@ class SocketPayloadSecurityTests(TransactionTestCase):
             self.assertTrue(any(m.get('message') == 'still connected' for m in messages))
             await comm.disconnect()
         async_to_sync(body)()
+
+    def test_maximum_length_room_supports_peer_groups(self):
+        self.room.name = 'r' * 100
+        self.room.save()
+
+        async def body():
+            comm = WebsocketCommunicator(application(), '/ws/chat/' + self.room.name + '/')
+            comm.scope['user'] = self.user
+            self.assertTrue((await comm.connect())[0])
+            await drain(comm)
+            await comm.send_json_to({'type': 'call_join'})
+            self.assertTrue(any(m.get('type') == 'call_joined' for m in await drain(comm)))
+            await comm.disconnect()
+        async_to_sync(body)()
