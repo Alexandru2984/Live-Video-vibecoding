@@ -2,6 +2,19 @@ import secrets
 
 from django.utils.cache import patch_cache_control, patch_vary_headers
 
+from .security import trusted_proxy
+
+
+class TrustedProxyMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        # Only the configured proxy may tell Django that TLS terminated upstream.
+        if not trusted_proxy(request.META.get('REMOTE_ADDR', '')):
+            request.META.pop('HTTP_X_FORWARDED_PROTO', None)
+        return self.get_response(request)
+
 
 class ContentSecurityPolicyMiddleware:
     """Attach a per-request CSP nonce and emit a Content-Security-Policy header.

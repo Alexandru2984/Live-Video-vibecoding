@@ -1,5 +1,8 @@
 from django.contrib import admin
+from .forms import RateLimitedAdminAuthenticationForm
 from .models import ChatRoom, Message, MessageReaction, Poll, PollOption, UserProfile
+
+admin.site.login_form = RateLimitedAdminAuthenticationForm
 
 
 @admin.register(ChatRoom)

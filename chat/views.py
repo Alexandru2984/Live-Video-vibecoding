@@ -29,6 +29,7 @@ from .consumers import _presence_list
 from .forms import RegistrationForm
 from .groups import room_group_name
 from .models import ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, UserProfile
+from .security import bump_rate as _bump_rate, client_ip as _client_ip
 
 # How many messages a history page returns.
 HISTORY_PAGE_SIZE = 30
@@ -43,33 +44,6 @@ INVITE_MAX_AGE = 7 * 24 * 3600  # seconds
 # Strict ASCII room name pattern (prevents Unicode homograph spoofing).
 ROOM_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
 HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
-
-
-def _client_ip(request):
-    """Client IP behind Cloudflare/nginx.
-
-    X-Forwarded-For is deliberately ignored: its left-most entry is attacker
-    controlled (Cloudflare only appends), so keying rate limits on it lets
-    anyone mint fresh identities per request. CF-Connecting-IP is set by
-    Cloudflare; X-Real-IP is set by our nginx. For either to be trustworthy
-    the origin must only accept proxied traffic (firewall to Cloudflare/nginx).
-    """
-    return (
-        request.META.get('HTTP_CF_CONNECTING_IP')
-        or request.META.get('HTTP_X_REAL_IP')
-        or request.META.get('REMOTE_ADDR', '')
-    ).strip()
-
-
-def _bump_rate(key, window):
-    """Atomically count one event; returns the count inside the window."""
-    if cache.add(key, 1, window):
-        return 1
-    try:
-        return cache.incr(key)
-    except ValueError:  # key expired between add() and incr()
-        cache.add(key, 1, window)
-        return 1
 
 
 def _serialize_message(m):

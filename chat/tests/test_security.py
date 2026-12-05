@@ -170,3 +170,34 @@ class InviteConsentSecurityTests(TestCase):
         self.assertFalse(room.members.filter(pk=reader.pk).exists())
         self.assertEqual(client.post(path, HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value).status_code, 302)
         self.assertTrue(room.members.filter(pk=reader.pk).exists())
+
+
+class AuthenticationBoundaryTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_direct_clients_cannot_rotate_proxy_headers_to_bypass_login_limit(self):
+        from django.test import override_settings
+        User.objects.create_user('login_victim', password='SecureLocalTest-2026!')
+        with override_settings(LOGIN_RATE_LIMIT=1):
+            self.client.post('/login/', {'username': 'missing', 'password': 'wrong'},
+                             REMOTE_ADDR='203.0.113.9', HTTP_CF_CONNECTING_IP='198.51.100.1')
+            self.client.post('/login/', {'username': 'login_victim', 'password': 'SecureLocalTest-2026!'},
+                             REMOTE_ADDR='203.0.113.9', HTTP_CF_CONNECTING_IP='198.51.100.2')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_admin_login_has_the_same_brute_force_limit(self):
+        from django.test import override_settings
+        User.objects.create_user('staff_victim', password='SecureLocalTest-2026!', is_staff=True)
+        with override_settings(LOGIN_RATE_LIMIT=1):
+            self.client.post('/admin/login/', {'username': 'staff_victim', 'password': 'wrong'})
+            response = self.client.post('/admin/login/', {
+                'username': 'staff_victim', 'password': 'SecureLocalTest-2026!', 'next': '/admin/',
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_untrusted_forwarded_proto_cannot_change_request_scheme(self):
+        response = self.client.get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_FORWARDED_PROTO='https')
+        self.assertContains(response, 'href="http://testserver/"')

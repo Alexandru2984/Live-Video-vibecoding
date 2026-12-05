@@ -1,8 +1,27 @@
 from django import forms
+from django.conf import settings
+from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
+from django.core.cache import cache
+
+from .security import bump_rate, client_ip
 
 User = get_user_model()
+
+
+class RateLimitedAdminAuthenticationForm(AdminAuthenticationForm):
+    def clean(self):
+        username = (self.data.get('username') or '').strip().lower()[:150]
+        keys = [f'login-rl:ip:{client_ip(self.request)}', f'login-rl:user:{username}']
+        if any(cache.get(key, 0) >= settings.LOGIN_RATE_LIMIT for key in keys):
+            raise forms.ValidationError('Prea multe încercări eșuate. Așteaptă câteva minute.')
+        try:
+            return super().clean()
+        except forms.ValidationError:
+            for key in keys:
+                bump_rate(key, 600)
+            raise
 
 
 class RegistrationForm(UserCreationForm):

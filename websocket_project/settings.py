@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import os
 import sys
 from pathlib import Path
+from ipaddress import ip_network
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -56,6 +57,11 @@ CSRF_TRUSTED_ORIGINS = _env_list(
 
 # We sit behind nginx/Cloudflare which terminate TLS, so trust the proxy header.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+TRUSTED_PROXY_NETWORKS = tuple(
+    ip_network(value) for value in _env_list(
+        'DJANGO_TRUSTED_PROXY_NETWORKS', '127.0.0.1/32,::1/128',
+    )
+)
 
 # Cookies
 SESSION_COOKIE_SECURE = not DEBUG
@@ -92,6 +98,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'chat.middleware.TrustedProxyMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
