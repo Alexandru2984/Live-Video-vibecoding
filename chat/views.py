@@ -147,7 +147,7 @@ def room(request, room_name):
     return render(request, 'chat/room.html', {
         'room_name': room_name,
         'chat_room': chat_room,
-        'messages': messages,
+        'chat_messages': messages,
         'pinned_messages': pinned_messages,
         'room_members': room_members,
         'allowed_reactions': ALLOWED_REACTIONS,

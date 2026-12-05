@@ -1,4 +1,5 @@
 {% extends 'chat/base.html' %}
+{% load static %}
 
 {% block title %}#{{ room_name }}{% endblock %}
 {% block meta_robots %}{% if chat_room.is_private %}noindex, nofollow{% else %}index, follow{% endif %}{% endblock %}
@@ -8,275 +9,39 @@
 {% block twitter_title %}#{{ room_name }} · micutu chat{% endblock %}
 
 {% block extra_head %}
-<style>
-    .chat-card { position: relative; }
-    .chat-log {
-        height: 58vh; min-height: 320px;
-        overflow-y: auto; padding: 16px;
-        scroll-behavior: smooth;
-    }
-    @media (max-width: 991.98px) {
-        .chat-log { height: 54dvh; min-height: 260px; padding: 12px; }
-    }
-
-    .message {
-        margin-bottom: .75rem;
-        padding: .35rem .5rem;
-        border-radius: .75rem;
-        transition: background-color .2s ease;
-        position: relative;
-    }
-    .message:hover { background: rgba(106, 120, 240, 0.05); }
-    .message.highlight-flash {
-        animation: flashHighlight 1.8s ease;
-    }
-    @keyframes flashHighlight {
-        0%, 30% { background: rgba(250, 204, 21, 0.28); }
-        100% { background: transparent; }
-    }
-
-    .message-content {
-        background: var(--bs-tertiary-bg);
-        padding: .45rem .75rem;
-        border-radius: .7rem;
-        display: inline-block;
-        max-width: 100%;
-        line-height: 1.45;
-        white-space: pre-wrap;
-    }
-    .message.own-message .message-content {
-        background: rgba(106, 120, 240, 0.15);
-        border: 1px solid rgba(106, 120, 240, 0.25);
-    }
-    .message.action-message .message-content {
-        font-style: italic;
-        background: transparent;
-        border: 1px dashed var(--bs-border-color);
-    }
-    .message.video-notification .message-content {
-        background: var(--brand-grad);
-        color: #fff;
-    }
-
-    /* Rich formatting elements */
-    .code-inline {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: .86em;
-        background: rgba(0, 0, 0, 0.12);
-        padding: .1rem .35rem;
-        border-radius: .3rem;
-    }
-    [data-bs-theme="dark"] .code-inline { background: rgba(255, 255, 255, 0.12); }
-    .code-block {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: .84em;
-        background: #141724;
-        color: #e7e9f3;
-        padding: .6rem .8rem;
-        border-radius: .5rem;
-        margin: .35rem 0 0;
-        overflow-x: auto;
-        white-space: pre;
-    }
-    .mention-badge {
-        background: rgba(106, 120, 240, 0.18);
-        color: var(--bs-emphasis-color);
-        font-weight: 600;
-        padding: .05rem .35rem;
-        border-radius: .35rem;
-    }
-    .mention-badge.mention-me {
-        background: rgba(245, 158, 11, 0.28);
-        color: #d97706;
-        border: 1px solid rgba(245, 158, 11, 0.45);
-    }
-    [data-bs-theme="dark"] .mention-badge.mention-me { color: #fbbf24; }
-
-    /* Reply quote block */
-    .reply-quote {
-        display: flex; align-items: center; gap: .4rem;
-        font-size: .78rem;
-        color: var(--bs-secondary-color);
-        border-left: 3px solid var(--brand-1);
-        background: rgba(106, 120, 240, 0.08);
-        padding: .2rem .55rem;
-        border-radius: 0 .4rem .4rem 0;
-        margin-bottom: .3rem;
-        cursor: pointer;
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-    .reply-quote:hover { background: rgba(106, 120, 240, 0.15); }
-
-    /* Message hover action bar */
-    .msg-actions {
-        display: inline-flex; align-items: center; gap: .15rem;
-        opacity: 0;
-        transition: opacity .15s ease;
-    }
-    .message:hover .msg-actions,
-    .message:focus-within .msg-actions { opacity: 1; }
-    @media (hover: none) { .msg-actions { opacity: 1; } }
-
-    .msg-action-btn, .msg-del {
-        border: none; background: transparent;
-        color: var(--bs-secondary-color);
-        padding: .1rem .35rem;
-        font-size: .82rem;
-        line-height: 1;
-        border-radius: .35rem;
-        cursor: pointer;
-    }
-    .msg-action-btn:hover { color: var(--bs-primary); background: var(--bs-secondary-bg); }
-    .msg-del:hover { color: var(--bs-danger); background: var(--bs-secondary-bg); }
-
-    /* Quick reaction picker & reaction pills */
-    .quick-react-picker {
-        display: inline-flex; gap: .15rem;
-        background: var(--bs-body-bg);
-        border: 1px solid var(--bs-border-color);
-        border-radius: 999px;
-        padding: .15rem .4rem;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
-        margin-top: .25rem;
-    }
-    .quick-react-picker button {
-        border: none; background: transparent;
-        font-size: 1rem; padding: .1rem .25rem;
-        border-radius: 50%; cursor: pointer;
-        transition: transform .1s ease;
-    }
-    .quick-react-picker button:hover { transform: scale(1.25); }
-
-    .reactions-bar {
-        display: flex; flex-wrap: wrap; gap: .3rem;
-        margin-top: .3rem;
-    }
-    .reaction-pill {
-        display: inline-flex; align-items: center; gap: .25rem;
-        font-size: .78rem;
-        padding: .12rem .48rem;
-        border-radius: 999px;
-        border: 1px solid var(--bs-border-color);
-        background: var(--bs-body-bg);
-        color: var(--bs-body-color);
-        cursor: pointer;
-        user-select: none;
-        transition: all .15s ease;
-    }
-    .reaction-pill:hover { border-color: var(--brand-1); }
-    .reaction-pill.active {
-        background: rgba(106, 120, 240, 0.18);
-        border-color: var(--brand-1);
-        font-weight: 600;
-    }
-
-    .online-dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; display: inline-block; flex-shrink: 0; }
-    .typing-indicator { min-height: 1.4rem; font-style: italic; }
-
-    .day-sep {
-        display: flex; align-items: center; gap: .75rem;
-        margin: 1rem 0; color: var(--bs-secondary-color);
-        font-size: .75rem; text-transform: uppercase; letter-spacing: .4px;
-    }
-    .day-sep::before, .day-sep::after {
-        content: ''; flex: 1; border-top: 1px solid var(--bs-border-color);
-    }
-
-    /* Floating unread messages pill */
-    .unread-pill {
-        position: absolute;
-        bottom: 72px; left: 50%;
-        transform: translateX(-50%);
-        z-index: 10;
-        border-radius: 999px;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
-        font-size: .82rem;
-        padding: .35rem .9rem;
-    }
-
-    /* Compose context (reply / edit) & @mention autocomplete */
-    .compose-context {
-        display: flex; align-items: center; justify-content: space-between;
-        gap: .5rem;
-        background: rgba(106, 120, 240, 0.1);
-        border-left: 3px solid var(--brand-1);
-        padding: .35rem .65rem;
-        border-radius: .45rem;
-        margin-bottom: .45rem;
-        font-size: .82rem;
-    }
-    .mention-suggest {
-        display: flex; gap: .35rem; flex-wrap: wrap;
-        padding: .35rem .5rem;
-        margin-bottom: .4rem;
-        background: var(--bs-tertiary-bg);
-        border-radius: .5rem;
-        font-size: .82rem;
-    }
-
-    .emoji-panel {
-        display: flex; flex-wrap: wrap; gap: .15rem;
-        margin-top: .5rem; max-height: 150px; overflow: auto;
-    }
-    .emoji-panel button {
-        font-size: 1.25rem; line-height: 1; padding: .25rem .4rem;
-        background: transparent; border: none; border-radius: .4rem;
-    }
-    .emoji-panel button:hover { background: var(--bs-secondary-bg); }
-
-    .pinned-banner {
-        background: rgba(245, 158, 11, 0.1);
-        border-bottom: 1px solid rgba(245, 158, 11, 0.25);
-        max-height: 170px;
-        overflow-y: auto;
-    }
-
-    .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .85rem; }
-    @media (max-width: 575.98px) {
-        .video-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; }
-    }
-    .video-tile { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 4 / 3; }
-    .video-tile video { width: 100%; height: 100%; object-fit: cover; background: #000; }
-    .video-tile .video-label {
-        position: absolute; left: 8px; right: 8px; bottom: 8px;
-        display: flex; justify-content: space-between; align-items: center; gap: .4rem;
-        color: #fff; font-size: .78rem; text-shadow: 0 1px 3px rgba(0,0,0,.9);
-    }
-    .video-tile .video-label .btn { --bs-btn-padding-y: .1rem; --bs-btn-padding-x: .38rem; }
-    #localVideo { transform: scaleX(-1); }
-</style>
+<link href="{% static 'css/room.css' %}" rel="stylesheet">
 {% endblock %}
 
+{% block body_class %}room-page{% endblock %}
+
 {% block content %}
-<div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+<header class="room-heading d-flex align-items-center justify-content-between flex-wrap gap-3">
     <div class="d-flex align-items-center gap-2 min-w-0">
-        <a href="{% url 'chat:index' %}" class="btn btn-sm btn-outline-secondary" title="Înapoi la camere">
+        <a href="{% url 'chat:index' %}" class="btn btn-sm btn-outline-secondary" title="Înapoi la camere" aria-label="Înapoi la camere">
             <i class="bi bi-arrow-left"></i>
         </a>
         <div class="min-w-0">
-            <h1 class="h4 mb-0 text-truncate">
+            <h1 class="room-heading-title mb-0">
                 <i class="bi bi-hash text-primary"></i>{{ room_name }}
                 <span id="roomPrivateLock" class="{% if not chat_room.is_private %}d-none{% endif %}">
                     <i class="bi bi-lock-fill text-warning fs-6" title="Cameră privată"></i>
                 </span>
             </h1>
         </div>
+        <span class="badge text-bg-success" id="connectionStatus"><i class="bi bi-wifi"></i> Conectat</span>
     </div>
 
     <div class="d-flex align-items-center gap-1 flex-wrap">
-        <button id="toggleSearchBtn" type="button" class="btn btn-sm btn-outline-secondary" title="Caută în mesaje">
+        <button id="toggleSearchBtn" type="button" class="btn btn-sm btn-outline-secondary" title="Caută în mesaje" aria-label="Caută în mesaje">
             <i class="bi bi-search"></i> <span class="d-none d-md-inline">Caută</span>
         </button>
-        <button id="togglePinnedBtn" type="button" class="btn btn-sm btn-outline-warning" title="Mesaje fixate">
+        <button id="togglePinnedBtn" type="button" class="btn btn-sm btn-outline-warning" title="Mesaje fixate" aria-label="Mesaje fixate">
             <i class="bi bi-pin-angle-fill"></i>
             <span id="pinnedCountBadge">{{ pinned_messages|length }}</span>
         </button>
         <div class="dropdown d-inline-block">
             <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
-                    data-bs-toggle="dropdown" aria-expanded="false" title="Exportă conversația">
+                    data-bs-toggle="dropdown" aria-expanded="false" title="Exportă conversația" aria-label="Exportă conversația">
                 <i class="bi bi-download"></i>
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
@@ -288,7 +53,7 @@
         </div>
         <button id="mobileSidebarBtn" type="button" class="btn btn-sm btn-outline-primary d-lg-none"
                 data-bs-toggle="collapse" data-bs-target="#sidebarColumn" aria-expanded="false"
-                title="Utilizatori online și setări">
+                title="Utilizatori online și setări" aria-label="Utilizatori online și setări">
             <i class="bi bi-people-fill"></i> <span id="mobileOnlineCount">1</span>
         </button>
 
@@ -296,24 +61,23 @@
             <span id="ownerControls" class="d-inline-flex gap-1">
                 {% csrf_token %}
                 {% if chat_room.is_private %}
-                <button id="inviteBtn" type="button" class="btn btn-sm btn-outline-primary" title="Copiază link de invitație">
+                <button id="inviteBtn" type="button" class="btn btn-sm btn-outline-primary" title="Copiază link de invitație" aria-label="Copiază link de invitație">
                     <i class="bi bi-link-45deg"></i> <span class="d-none d-sm-inline">Invită</span>
                 </button>
                 {% endif %}
                 <button id="manageRoomBtn" type="button" class="btn btn-sm btn-outline-secondary"
-                        data-bs-toggle="modal" data-bs-target="#manageRoomModal" title="Setări cameră & membri">
+                        data-bs-toggle="modal" data-bs-target="#manageRoomModal" title="Setări cameră & membri" aria-label="Setări cameră & membri">
                     <i class="bi bi-gear"></i>
                 </button>
-                <button id="deleteRoomBtn" type="button" class="btn btn-sm btn-outline-danger" title="Șterge camera">
+                <button id="deleteRoomBtn" type="button" class="btn btn-sm btn-outline-danger" title="Șterge camera" aria-label="Șterge camera">
                     <i class="bi bi-trash"></i>
                 </button>
             </span>
         {% endif %}
-        <span class="badge text-bg-success" id="connectionStatus"><i class="bi bi-wifi"></i> Conectat</span>
     </div>
-</div>
+</header>
 
-<div id="roomDescriptionBanner" class="alert alert-info py-2 small mb-2 {% if not chat_room.description %}d-none{% endif %}">
+<div id="roomDescriptionBanner" class="room-description-banner {% if not chat_room.description %}d-none{% endif %}">
     <i class="bi bi-info-circle"></i> <span id="roomDescriptionText">{{ chat_room.description }}</span>
 </div>
 <div id="roomTopicBanner" class="alert alert-warning py-1 px-3 small mb-2 d-flex align-items-center justify-content-between {% if not chat_room.topic %}d-none{% endif %}">
@@ -321,13 +85,56 @@
 </div>
 <div id="pollsContainer" class="mb-2 d-flex flex-column gap-2"></div>
 
-<div class="row g-3">
-    <div class="col-lg-8">
-        <div class="card shadow-sm chat-card">
+<!-- Video Call Section -->
+<div class="card call-panel mb-4">
+    <div class="card-header bg-transparent d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span>
+            <i class="bi bi-camera-video" aria-hidden="true"></i> Mai bine ne auzim?
+            <span class="badge text-bg-secondary ms-1" id="callCount" title="Participanți în apel">0</span>
+        </span>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="badge text-bg-secondary" id="videoStatus">Neconectat</span>
+            {% if user.is_authenticated %}
+            <button id="toggleHandBtn" type="button" class="btn btn-sm btn-outline-warning d-none" title="Ridică mâna în apel" aria-label="Ridică mâna în apel">
+                ✋ <span class="d-none d-sm-inline">Ridică mâna</span>
+            </button>
+            <button id="joinAudioOnlyBtn" type="button" class="btn btn-sm btn-outline-success" title="Intră doar cu microfonul (fără cameră)" aria-label="Intră doar cu microfonul (fără cameră)">
+                <i class="bi bi-headphones"></i> Doar voce
+            </button>
+            <button id="toggleCall" class="btn btn-sm btn-brand">
+                <i class="bi bi-camera-video"></i> Intră în apel
+            </button>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="video-grid" id="videoGrid">
+            <div class="video-tile" id="localTile" hidden>
+                <video id="localVideo" autoplay muted playsinline></video>
+                <div class="video-label">
+                    <span><i class="bi bi-person-circle"></i> Tu</span>
+                    <span class="d-flex gap-1">
+                        <button id="toggleAudio" class="btn btn-sm btn-light" title="Microfon" aria-label="Microfon"><i class="bi bi-mic"></i></button>
+                        <button id="toggleVideoCamera" class="btn btn-sm btn-light" title="Cameră" aria-label="Cameră"><i class="bi bi-camera-video"></i></button>
+                        <button id="toggleScreen" class="btn btn-sm btn-light" title="Partajează ecranul" aria-label="Partajează ecranul"><i class="bi bi-display"></i></button>
+                        <button id="fullscreenLocal" class="btn btn-sm btn-light" title="Ecran complet" aria-label="Ecran complet"><i class="bi bi-arrows-fullscreen"></i></button>
+                    </span>
+                </div>
+            </div>
+            <!-- remote tiles injected here -->
+        </div>
+        <p class="call-hint mb-0">Camera și microfonul pornesc doar când intri în apel.</p>
+    </div>
+</div>
+
+
+<div class="row g-4 room-workspace">
+    <div class="col-lg-9">
+        <div class="card chat-card">
             <div class="card-header bg-transparent d-flex justify-content-between align-items-center py-2">
                 <span class="fw-semibold"><i class="bi bi-chat-dots text-primary"></i> Conversație</span>
                 <div class="d-flex align-items-center gap-2">
-                    <small class="text-body-secondary d-none d-sm-inline">Tastează <code>/help</code> sau <code>@nume</code></small>
+                    <small class="text-body-secondary d-none d-sm-inline"><code>/help</code> pentru scurtături</small>
                     <span class="badge text-bg-primary" id="userCount">1 online</span>
                 </div>
             </div>
@@ -337,8 +144,8 @@
                 <div class="input-group input-group-sm">
                     <span class="input-group-text bg-transparent"><i class="bi bi-search"></i></span>
                     <input type="search" id="roomSearchInput" class="form-control"
-                           placeholder="Caută cuvinte sau @utilizator în istoric…" autocomplete="off" maxlength="100">
-                    <button type="button" id="closeSearchBtn" class="btn btn-outline-secondary">&times;</button>
+                           placeholder="Caută în conversație…" aria-label="Caută în conversație" autocomplete="off" maxlength="100">
+                    <button type="button" aria-label="Închide căutarea" id="closeSearchBtn" class="btn btn-outline-secondary">&times;</button>
                 </div>
                 <div id="searchResults" class="mt-2 small" style="max-height: 180px; overflow-y: auto;"></div>
             </div>
@@ -359,7 +166,7 @@
                         </div>
                         {% if chat_room.owner_id == user.id or user.is_staff %}
                         <button type="button" class="btn btn-sm btn-link text-danger p-0 unpin-btn"
-                                data-pin-id="{{ pm.id }}" title="Anulează fixarea">&times;</button>
+                                data-pin-id="{{ pm.id }}" title="Anulează fixarea" aria-label="Anulează fixarea">&times;</button>
                         {% endif %}
                     </div>
                     {% endfor %}
@@ -373,8 +180,9 @@
                     </button>
                 </div>
 
-                <div id="chat-log" class="chat-log">
-                    {% for message in messages %}
+                <div id="chat-log" class="chat-log" role="log" aria-label="Mesajele din cameră" aria-live="polite" aria-relevant="additions">
+                    <div class="chat-empty"><span class="chat-empty-mark" aria-hidden="true">Salut.</span><h2>De aici începe conversația.</h2><p>Spune ceva. Cineva trebuie să fie primul.</p></div>
+                    {% for message in chat_messages %}
                         <div class="message {% if message.user_id == user.id %}own-message{% endif %}"
                              data-mid="{{ message.id }}"
                              data-username="{{ message.user.username }}"
@@ -455,16 +263,16 @@
                     <div id="mentionSuggestBar" class="mention-suggest d-none"></div>
 
                     <div class="input-group">
-                        <button class="btn btn-outline-secondary" type="button" id="emojiBtn" title="Emoji">
+                        <button class="btn btn-outline-secondary" type="button" id="emojiBtn" title="Emoji" aria-label="Emoji">
                             <i class="bi bi-emoji-smile"></i>
                         </button>
                         <button class="btn btn-outline-secondary" type="button" id="openPollModalBtn"
-                                data-bs-toggle="modal" data-bs-target="#createPollModal" title="Creează sondaj live">
+                                data-bs-toggle="modal" data-bs-target="#createPollModal" title="Creează sondaj live" aria-label="Creează sondaj live">
                             <i class="bi bi-bar-chart-fill"></i>
                         </button>
                         <input type="text" id="chat-message-input" class="form-control"
-                               placeholder="Scrie un mesaj, @nume, /poll sau /help…" autocomplete="off" maxlength="2000">
-                        <button class="btn btn-brand" type="button" id="chat-message-submit">
+                               placeholder="Scrie ceva…" aria-label="Mesajul tău" autocomplete="off" maxlength="2000">
+                        <button class="btn btn-brand" type="button" id="chat-message-submit" aria-label="Trimite mesajul">
                             <i class="bi bi-send"></i><span class="d-none d-sm-inline"> Trimite</span>
                         </button>
                     </div>
@@ -479,21 +287,21 @@
         </div>
     </div>
 
-    <div class="col-lg-4 collapse d-lg-block" id="sidebarColumn">
-        <div class="card shadow-sm">
+    <div class="col-lg-3 collapse d-lg-block" id="sidebarColumn">
+        <div class="card presence-card">
             <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-people"></i> Online (<span id="onlineCount">1</span>)</span>
-                <small class="text-body-secondary">Click pt. @mențiune</small>
+                <span>În cameră (<span id="onlineCount">1</span>)</span>
+                <small class="text-body-secondary">Deschide profilul</small>
             </div>
             <ul id="userList" class="list-group list-group-flush" style="max-height: 240px; overflow-y: auto;"></ul>
         </div>
 
-        <div class="card shadow-sm mt-3">
-            <div class="card-header bg-transparent"><i class="bi bi-sliders"></i> Setări & Notificări</div>
+        <div class="card settings-card mt-3">
+            <div class="card-header bg-transparent">Cum îți place ție.</div>
             <div class="card-body">
                 <div class="form-check form-switch mb-2">
                     <input class="form-check-input" type="checkbox" id="soundNotifications">
-                    <label class="form-check-label" for="soundNotifications">Sunet la mesaje și @mențiuni</label>
+                    <label class="form-check-label" for="soundNotifications">Sunet la mesaje</label>
                 </div>
                 <div class="form-check form-switch mb-2">
                     <input class="form-check-input" type="checkbox" id="desktopNotifications">
@@ -504,50 +312,6 @@
                     <label class="form-check-label" for="autoScroll">Derulare automată</label>
                 </div>
             </div>
-        </div>
-    </div>
-</div>
-
-<!-- Video Call Section -->
-<div class="card shadow-sm mt-3">
-    <div class="card-header bg-transparent d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <span>
-            <i class="bi bi-camera-video text-primary"></i> Video chat
-            <span class="badge text-bg-secondary ms-1" id="callCount" title="Participanți în apel">0</span>
-        </span>
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-            <span class="badge text-bg-secondary" id="videoStatus">Neconectat</span>
-            {% if user.is_authenticated %}
-            <button id="toggleHandBtn" type="button" class="btn btn-sm btn-outline-warning d-none" title="Ridică mâna în apel">
-                ✋ <span class="d-none d-sm-inline">Ridică mâna</span>
-            </button>
-            <button id="joinAudioOnlyBtn" type="button" class="btn btn-sm btn-outline-success" title="Intră doar cu microfonul (fără cameră)">
-                <i class="bi bi-headphones"></i> Doar Audio
-            </button>
-            <button id="toggleCall" class="btn btn-sm btn-success">
-                <i class="bi bi-camera-video"></i> Intră în apel
-            </button>
-            {% endif %}
-        </div>
-    </div>
-    <div class="card-body">
-        <div class="video-grid" id="videoGrid">
-            <div class="video-tile" id="localTile" hidden>
-                <video id="localVideo" autoplay muted playsinline></video>
-                <div class="video-label">
-                    <span><i class="bi bi-person-circle"></i> Tu</span>
-                    <span class="d-flex gap-1">
-                        <button id="toggleAudio" class="btn btn-sm btn-light" title="Microfon"><i class="bi bi-mic"></i></button>
-                        <button id="toggleVideoCamera" class="btn btn-sm btn-light" title="Cameră"><i class="bi bi-camera-video"></i></button>
-                        <button id="toggleScreen" class="btn btn-sm btn-light" title="Partajează ecranul"><i class="bi bi-display"></i></button>
-                        <button id="fullscreenLocal" class="btn btn-sm btn-light" title="Ecran complet"><i class="bi bi-arrows-fullscreen"></i></button>
-                    </span>
-                </div>
-            </div>
-            <!-- remote tiles injected here -->
-        </div>
-        <div class="text-body-secondary small mt-2">
-            <i class="bi bi-info-circle"></i> Apel video P2P criptat WebRTC cu partajare de ecran și reconectare ICE automată.
         </div>
     </div>
 </div>
@@ -729,9 +493,9 @@
 
     // ---- deterministic user avatar color ----------------------------------
     const AVATAR_PALETTE = [
-        '#5b6fe0', '#8a5cd0', '#0ea5e9', '#10b981',
-        '#f59e0b', '#ef4444', '#ec4899', '#6366f1',
-        '#14b8a6', '#8b5cf6', '#d97706', '#0284c7',
+        '#2855d9', '#38677f', '#3c7b76', '#66569a',
+        '#94621c', '#aa4c4c', '#9c4c73', '#43669b',
+        '#317a6c', '#6c6095', '#806339', '#3c738e',
     ];
     function avatarColor(name) {
         let h = 0;
@@ -817,10 +581,12 @@
 
     // ---- settings (persisted) --------------------------------------------
     function getSetting(key, def) {
-        const v = localStorage.getItem('chat:' + key);
-        return v === null ? def : v === '1';
+        try {
+            const v = localStorage.getItem('chat:' + key);
+            return v === null ? def : v === '1';
+        } catch (_) { return def; }
     }
-    function setSetting(key, val) { localStorage.setItem('chat:' + key, val ? '1' : '0'); }
+    function setSetting(key, val) { try { localStorage.setItem('chat:' + key, val ? '1' : '0'); } catch (_) {} }
 
     const soundCb = document.getElementById('soundNotifications');
     const desktopCb = document.getElementById('desktopNotifications');
@@ -866,7 +632,7 @@
     function jumpToMessage(id) {
         const target = chatLog.querySelector('.message[data-mid="' + id + '"]');
         if (!target) return;
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
         target.classList.remove('highlight-flash');
         void target.offsetWidth;
         target.classList.add('highlight-flash');
@@ -1536,7 +1302,7 @@
             updateMentionSuggest();
         });
         if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-            messageInput.focus();
+            messageInput.focus({ preventScroll: true });
         }
     }
 
@@ -2004,7 +1770,7 @@
             toggleAudioBtn.disabled = false; toggleVideoCameraBtn.disabled = false;
         } else {
             toggleCallBtn.innerHTML = '<i class="bi bi-camera-video"></i> Intră în apel';
-            toggleCallBtn.className = 'btn btn-sm btn-success';
+            toggleCallBtn.className = 'btn btn-sm btn-brand';
             if (joinAudioOnlyBtn) joinAudioOnlyBtn.classList.remove('d-none');
             if (toggleHandBtn) toggleHandBtn.classList.add('d-none');
             videoStatus.textContent = 'Neconectat'; videoStatus.className = 'badge text-bg-secondary';
