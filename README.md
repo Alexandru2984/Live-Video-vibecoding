@@ -1,190 +1,132 @@
-# micutu chat — Django + WebSockets
+# micutu chat
 
-Aplicație de chat în timp real (Django Channels) cu prezență live, indicator
-„scrie…", istoric paginat cu catch-up la reconectare, camere private cu
-invitații, notificări, temă light/dark responsive, PWA instalabilă și apel
-video de grup (mesh WebRTC) cu partajare de ecran.
+Real-time Romanian-language chat and group video calls, built with Django 6, Django Channels, Daphne and browser WebRTC. The application is server-rendered, with self-hosted CSS, fonts and JavaScript. No JavaScript build step is required to run it.
 
-## ✨ Funcționalități
+## Features
 
-- Chat în timp real prin WebSockets (Django Channels + Daphne)
-- Camere multiple, istoric salvat, „mesaje mai vechi" la scroll, separatoare pe zile
-- Backfill automat al mesajelor pierdute la reconectare (dedupe pe id)
-- **Reply / Quote la mesaje** cu scroll și evidențiere la mesajul original
-- **Editarea propriilor mesaje** în timp real (cu marcaj `(editat)` și scurtătură `↑`)
-- **Reacții cu Emoji** (`👍`, `❤️`, `😂`, `🔥`, `😮`, `😢`, `🎉`, `💯`) contorizate live
-- **Mesaje fixate (Pinned Messages)** gestionate de proprietarul camerei / staff
-- **Formatare Rich-Text 100% XSS-Safe**: blocuri de cod, cod inline, `**bold**`, `*italic*`, auto-link URL-uri și **mențiuni `@username`** cu autocomplete și alertă sonoră dedicată
-- **Comenzi rapide (`/slash commands`)**: `/shrug`, `/me`, `/roll [NdM]`, `/poll Întrebare? | Op1 | Op2`, `/topic <text>`, `/clear`, `/help`
-- **Sondaje Live (Interactive Polls)** direct în cameră, cu vot în timp real, procente și închidere sondaj
-- **Mesaje Directe (1-on-1 DM)** cu un singur click pe profilul oricărui participant online (`/dm/<username>/`)
-- **Profil utilizator & Statistici (`/account/profile/`)**: status personalizat (emoji + text), bio, culoare avatar custom și **export self-service al datelor personale JSON (`/account/export/`)**
-- **Topic / Anunț live pe cameră** și **export transcript conversație** (`.txt` sau `.json` la `/room/<name>/export/`)
-- **Căutare instantă în mesaje** (`/room/<name>/search/?q=...`) și filtrare/căutare camere în lobby
-- Camere **private** cu link-uri de invitație semnate (expiră în 7 zile), **revocare instantă a tuturor invitațiilor**, **eliminare (kick) membri cu deconectare live din WebSocket**, editare descriere/vizibilitate și ștergere de cameră
-- Ștergerea propriilor mesaje (hard delete, broadcast în cameră)
-- Prezență live (cine e online), avatare dinamice colorate cu inițiale și indicator de tastare
-- Pilulă flotantă „↓ Mesaje noi" la scroll în istoric + contor de mesaje necitite în titlul tab-ului
-- Înregistrare publică cu validare parolă + rate-limit pe IP
-- Schimbare parolă și **ștergere de cont self-service** (mesajele și camerele private deținute se șterg în cascadă)
-- Notificări sonore și desktop (opt-in), auto-reconnect WebSocket
-- Temă light/dark, design responsive (mobile-first cu drawer rapid pe telefon), **PWA instalabilă**
-- Apel video **de grup** (mesh WebRTC, perfect negotiation, cap configurabil), **mod Doar Audio (voice chat)**, **Ridică mâna (✋)** în apel, partajare de ecran, fullscreen și wake lock pe mobil
-- **SEO & Discovery complet**: `/robots.txt`, `/sitemap.xml` dinamic (doar camerele publice), `/.well-known/security.txt`, Open Graph, Twitter Cards, URL-uri canonice, JSON-LD `WebApplication` și `noindex` automat pe camerele private
-- Panel de administrare Django
+- Public room directory with server-side search, filters, pagination and public previews.
+- Private rooms with explicit invitation consent, revocable links, member removal and voluntary departure. Direct conversations are restricted to their two participants.
+- Persistent favorites, per-account unread markers, direct conversation shortcuts, saved messages and profile settings, including an option to decline new direct conversations.
+- Live chat, paginated history and reconnect recovery, replies, editing, reactions, pinned messages, mentions, rich text, room topics and interactive polls.
+- Message reports reviewed in Django admin, and group-room moderation by owners or authorized staff. Saved messages are filtered by current room access.
+- Group video and voice calls with WebRTC, screen sharing, hand raising, fullscreen and mobile wake lock. TURN credentials are time-limited and relay-only mode fails closed.
+- Responsive light and dark themes, keyboard-accessible controls, an installable PWA and optional sound/desktop notifications.
+- User profiles, account/password management, room transcripts and account data downloads.
+- Public help and privacy pages, canonical URLs, crawlable public room previews, XML sitemap, Open Graph, JSON-LD and `security.txt`.
 
-## 🔒 Securitate (implementat)
+## Local development
 
-- `SECRET_KEY` obligatoriu în producție (fără fallback nesigur); `DEBUG=False` implicit
-- Headere de securitate: CSP cu nonce (per request, **fără niciun host terț** —
-  Bootstrap e self-hosted), HSTS, `X-Frame-Options`, `nosniff`, Referrer-Policy,
-  cookii `HttpOnly`/`SameSite`/`Secure`
-- WebSocket: autentificare obligatorie la conectare, membership check pentru
-  camerele private, `AllowedHostsOriginValidator`, rate-limit pe **fiecare** tip
-  de mesaj + limită de lungime/dimensiune
-- Rate limiting HTTP: login (per IP + per user), înregistrare (per IP, cheiat pe
-  `CF-Connecting-IP`/`X-Real-IP`, nu pe XFF falsificabil), creare de camere
-- Semnalizare WebRTC țintită pe peer-id per conexiune, validat strict server-side
-- Randare XSS-safe (fără `innerHTML` pe date de la utilizator)
-- Identitatea WebRTC și textul notificărilor sunt generate server-side
-- Comandă de rotire a parolelor: `python manage.py rotate_credentials`
-
-> Notă de încredere a IP-ului: `CF-Connecting-IP`/`X-Real-IP` sunt de încredere
-> doar dacă originea acceptă trafic exclusiv prin proxy — firewall-uiește
-> porturile 80/443 la IP-urile Cloudflare (sau măcar nu expune originea direct).
-
-## 🔐 Privacy
-
-- Zero CDN-uri / trackere: toate asset-urile sunt servite de pe domeniul propriu
-- Email opțional la înregistrare; ștergere de cont + mesaje self-service
-- Retenție configurabilă: `python manage.py purge_messages --days 90` (cron)
-- `WEBRTC_FORCE_RELAY=True` (cu TURN configurat) ascunde IP-urile participanților
-  între ei (media trece exclusiv prin relay)
-- STUN-ul implicit e Google — pentru privacy complet rulează coturn propriu și
-  setează `STUN_URLS`/`TURN_URLS`
-- Sentry (opțional) e configurat cu `send_default_pii=False`
-
-## 🚀 Instalare (dev)
+Use Python 3.12 or newer (the application is tested on 3.12, 3.13 and 3.14).
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-export DJANGO_DEBUG=True            # cheie ne-necesară în dev
+export DJANGO_DEBUG=True
 python manage.py migrate
-./init_app.sh                       # migrate + collectstatic + camere demo
-python manage.py createsuperuser    # creează adminul tău (parola ta)
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
-## ⚙️ Variabile de mediu
+Open <http://127.0.0.1:8000/>. The optional `./init_app.sh` also runs migrations, collects static assets and creates three example public rooms. Keep development databases and credentials separate from production.
 
-Setate în producție prin systemd `EnvironmentFile=/etc/video/video.env`:
+## Configuration
 
-| Variabilă | Necesară | Descriere |
-|-----------|----------|-----------|
-| `DJANGO_SECRET_KEY` | **da** (prod) | Cheie secretă. Generează: `python -c "import secrets; print(secrets.token_urlsafe(64))"` |
-| `DJANGO_DATABASE_PATH` | nu | Cale absolută spre SQLite; în serviciul izolat: `/var/lib/video/db.sqlite3` |
-| `DJANGO_DEBUG` | nu (implicit `False`) | `True` doar local |
-| `DJANGO_ALLOWED_HOSTS` | nu | CSV, ex: `video.micutu.com,localhost,127.0.0.1` |
-| `DJANGO_CSRF_TRUSTED_ORIGINS` | nu | CSV cu schemă, ex: `https://video.micutu.com` |
-| `REDIS_URL` | recomandat | Activează channel layer + cache pe Redis (ex: `redis://127.0.0.1:6379/0`) |
-| `DJANGO_LOG_LEVEL` | nu | Implicit `INFO` |
-| `ALLOW_REGISTRATION` | nu (implicit `True`) | Dezactivează signup-ul public cu `False` |
-| `REGISTRATION_RATE_LIMIT` | nu (implicit `5`) | Înregistrări reușite / IP / oră |
-| `LOGIN_RATE_LIMIT` | nu (implicit `10`) | Încercări eșuate de login / IP sau user / 10 min |
-| `ROOM_CREATION_RATE_LIMIT` | nu (implicit `10`) | Camere create / utilizator / oră |
-| `MAX_CALL_PARTICIPANTS` | nu (implicit `6`) | Mărimea maximă a apelului video (mesh) |
-| `WEBRTC_FORCE_RELAY` | nu (implicit `False`) | Media doar prin TURN (privacy; cere TURN configurat) |
-| `STUN_URLS` | nu | CSV STUN (implicit Google STUN) |
-| `TURN_URLS` | nu | CSV TURN, ex: `turn:turn.example.com:3478,turns:turn.example.com:5349` |
-| `TURN_SHARED_SECRET` | nu | Secretul partajat coturn (`static-auth-secret`) |
-| `TURN_CREDENTIAL_TTL` | nu (implicit `86400`) | Durata de viață a credențialelor TURN efemere (sec) |
-| `SENTRY_DSN` | nu | Error tracking opțional (inclus în requirements) |
+Production uses a systemd environment file outside the repository. Never store real credentials in Git.
 
-> ⚠️ În producție, fără `DJANGO_SECRET_KEY` aplicația **refuză să pornească**
-> (intenționat — fail closed). Configurează `/etc/video/video.env` înainte de restart.
+| Variable | Default / purpose |
+| --- | --- |
+| `DJANGO_SECRET_KEY` | Required outside debug mode. Use a unique random key. |
+| `DJANGO_DEBUG` | `False`. Enable only for local development. |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,video.micutu.com`; configure for the actual host. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://video.micutu.com`; exact HTTPS origins for browser forms. |
+| `DJANGO_PUBLIC_ORIGIN` | `https://video.micutu.com` in production; canonical HTTPS origin for public metadata and invitation links. |
+| `DJANGO_WEBSOCKET_ORIGINS` | The public origin by default. Comma-separated exact HTTPS origins, with ports when required. |
+| `DJANGO_TRUSTED_PROXY_NETWORKS` | `127.0.0.1/32,::1/128`; only these proxies may provide forwarded client IP and TLS information. |
+| `DJANGO_DATABASE_PATH` | Absolute SQLite path. Production uses an isolated state directory such as `/var/lib/video/db.sqlite3`. |
+| `REDIS_URL` | Shared channels and rate-limit cache, recommended for production. Local development uses in-memory services when unset. |
+| `DJANGO_LOG_LEVEL` | `INFO`. |
+| `ALLOW_REGISTRATION` | `True`; disable public sign-up when appropriate. |
+| `REGISTRATION_RATE_LIMIT` | 5 successful registrations per client IP per hour, plus a separate attempt ceiling. |
+| `LOGIN_RATE_LIMIT` | 10 failed attempts per IP or normalized username per ten minutes; the app and admin share the budget. |
+| `ROOM_CREATION_RATE_LIMIT` | 10 rooms per account per hour. |
+| `ROOM_INVITE_RATE_LIMIT` | 30 invitation links per owner per hour. |
+| `MAX_SOCKET_CONNECTIONS` | 500 simultaneous sockets per Daphne process. |
+| `MAX_SOCKET_CONNECTIONS_PER_USER` | 8 simultaneous sockets per account per process. |
+| `MAX_ROOM_CONNECTIONS` | 100 simultaneous sockets per room per process. |
+| `MAX_CALL_PARTICIPANTS` | 6 peers per mesh call. |
+| `STUN_URLS` | Comma-separated STUN URLs; defaults to Google STUN. |
+| `TURN_URLS` | Comma-separated TURN/TURNS URLs. |
+| `TURN_SHARED_SECRET` | Shared coturn REST authentication secret; never exposed to browsers. |
+| `TURN_CREDENTIAL_TTL` | 86400 seconds. |
+| `WEBRTC_FORCE_RELAY` | `False`; when enabled, calls require configured TURN servers. |
+| `SENTRY_DSN` | Optional error tracking. Request bodies, local variables and breadcrumbs are excluded. |
 
-## 📹 Video (mesh) și TURN
+## Security and privacy
 
-Apelul video e **mesh N-la-N** (fiecare pereche are propriul `RTCPeerConnection`,
-negociere „perfect negotiation", semnalizare pe peer-id per conexiune — merge
-corect și cu același cont în mai multe taburi). Serverul impune un număr maxim
-de participanți (`MAX_CALL_PARTICIPANTS`, implicit 6) pentru că fiecare
-participant urcă N-1 stream-uri; peste ~6 oameni e nevoie de un SFU, nu de mesh.
+Django provides password hashing, CSRF protection and secure session cookies. Application middleware adds CSP nonces, anti-framing, restrictive browser permissions and cache protections. Socket authorization is checked on connection and on outgoing and incoming events. Production origins include scheme and port. Signaling is restricted to peers currently participating in the same call. Room group identity and invitation signatures are bound to the immutable database room ID. Kicking a private member or changing room visibility invalidates earlier invitations.
 
-Endpoint-ul `/ice-servers/` livrează lista ICE; pentru TURN dă **credențiale
-efemere HMAC** (mecanismul `static-auth-secret`/REST din coturn), deci nu se
-expune nicio parolă statică. Ca să activezi TURN mai târziu:
+The TLS-terminating reverse proxy must overwrite forwarded headers and accept traffic only from its authorized upstreams. The app should listen on a private interface. The live deployment uses a private Daphne listener and an nginx/Cloudflare HTTPS route. Shared Redis rate limits complement per-process connection capacity. Presence and call occupancy are intentionally scoped to the current single Daphne process. Use shared presence/call membership before adding workers.
 
-1. Instalează `coturn`, setează în config-ul lui `use-auth-secret` +
-   `static-auth-secret=<S>` și un realm; restricționează relay-ul cu
-   `denied-peer-ip` pentru rețelele interne (10.x/192.168.x/169.254.x/127.x).
-2. Pune în `/etc/video/video.env`: `TURN_SHARED_SECRET=<S>` și
-   `TURN_URLS=turn:<host>:3478,turns:<host>:5349`.
-3. Repornește serviciul. Clientul preia automat noile servere ICE.
+Chat messages are stored on the server and are available to authorized room participants and administrators with appropriate permissions. WebRTC sends media peer-to-peer or via TURN. Direct connections may disclose peer IP addresses. See [the WebRTC guide](VIDEO_STREAMING_GUIDE.md) for deployment details. Private content and authenticated pages are excluded from indexing, and the service worker does not cache conversation history.
 
-> Notă: dacă domeniul e proxat prin Cloudflare, TURN nu poate trece prin proxy
-> (e trafic non-HTTP); folosește un hostname DNS-only spre IP-ul origine.
+## Deployment and operations
 
-## 🛠️ Operare
+The existing service is deployed independently from GitHub Actions. Apply changes only during an authorized deployment, with a verified backup and rollback plan.
 
-- **Health check:** `GET /healthz` → `{"status": "ok"}` (fără autentificare) —
-  pune-l în uptime monitoring extern.
-- **Backup DB:** `scripts/backup_db.sh` (API-ul de backup SQLite, consistent cu
-  aplicația pornită; păstrează ultimele 14 arhive). În producție indică explicit
-  baza izolată și rulează backup-ul ca root, astfel încât serviciul să nu poată
-  citi sau modifica arhivele:
-  `sudo env DJANGO_DATABASE_PATH=/var/lib/video/db.sqlite3 BACKUP_DIR=/home/micu/backups/video /home/micu/Video/scripts/backup_db.sh`
-- **Retenție mesaje:** `python manage.py purge_messages --days 90 [--room X] [--dry-run]`
-- **Rotire parole:**
+1. Verify the service's environment, database path and available disk space.
+2. Back up the SQLite database using the established state path. For example, the isolated production database can be backed up with `DJANGO_DATABASE_PATH=/var/lib/video/db.sqlite3 BACKUP_DIR=/path/to/private/backups scripts/backup_db.sh` as an account authorized to read the database. The script refuses missing or uninitialized sources, validates the copy and rotates only completed archives.
+3. Install `requirements.txt` in the service virtual environment. Run `python manage.py check --deploy --fail-level WARNING`, apply migrations and run `python manage.py collectstatic --noinput` with the service's production environment. Production templates use hashed static asset URLs, so collecting assets is required before activating new templates.
+4. Restart only the named application service according to the existing deployment procedure. Verify HTTP health, login and room access, static assets and WebSocket connections through the actual public HTTPS route.
 
-```bash
-python manage.py rotate_credentials --staff          # toți admin/staff
-python manage.py rotate_credentials admin ana john   # conturi anume
-python manage.py rotate_credentials --all --length 24
-```
+Invitation links from releases using name-bound signatures must be regenerated. Existing users, room membership and messages are retained by the database migrations. New migrations add room preferences, saved messages, reports and a profile setting with compatible defaults.
 
-- **Deploy după update:** `git pull && .venv/bin/pip install -r requirements.txt
-  && .venv/bin/python manage.py migrate && .venv/bin/python manage.py
-  collectstatic --noinput && sudo systemctl restart video`
+- Health check: `GET /healthz` returns 200 when the database and configured cache are reachable, otherwise 503.
+- History retention: `python manage.py purge_messages --days 90 [--room NAME] [--dry-run]`.
+- Account password rotation: `python manage.py rotate_credentials USERNAME`, or `--staff` for staff. Run interactively and store the generated credentials securely.
+- Backups: `scripts/backup_db.sh` with an explicit `DJANGO_DATABASE_PATH`, private `BACKUP_DIR` and optional positive `KEEP` (default 14).
+- The current export endpoints return the newest 500 room messages and 1000 authored account messages, with explicit truncation metadata. Account downloads also include room preferences, saved-message IDs and report metadata. For large histories, pagination remains available through the room history endpoint.
 
-## 🧪 Teste & CI
+## Development checks
 
 ```bash
-DJANGO_SECRET_KEY=dev DJANGO_DEBUG=False python manage.py test
+export DJANGO_SECRET_KEY=local-test-key-not-for-production-abcdefghijklmnopqrstuvwxyz0123456789
+export DJANGO_DEBUG=False
+python manage.py check --deploy --fail-level WARNING
+python manage.py makemigrations --check --dry-run
+python manage.py collectstatic --noinput
+python manage.py test -v 2
 ruff check .
+node --check chat/static/js/lobby.js
+node --check chat/static/sw.js
 ```
 
-CI (GitHub Actions): lint (ruff), audit de dependențe (pip-audit, non-blocking),
-system check, verificare de migrații lipsă și suita completă pe Python 3.12 și
-3.13 — fără Redis (channel layer in-memory la test).
+GitHub Actions runs lint, Python dependency audit, vendor integrity and npm audit, the full Django suite on Python 3.12–3.14, a Redis-backed suite and a two-context browser integration smoke test with real WebRTC negotiation and synthetic camera/microphone streams. To run the browser test locally in a development environment:
 
-## 🏗️ Structură
-
-```
-websocket_project/   # settings, asgi (ASGI + origin validator), urls
-chat/                # models, views, consumers, routing, forms, middleware (CSP)
-chat/management/commands/   # rotate_credentials, purge_messages
-chat/static/         # vendor (Bootstrap self-hosted), PWA (manifest, sw, icons)
-chat/templates/      # base (temă), index, room, register, login, account, 404/500
-scripts/backup_db.sh # backup SQLite consistent + rotație
+```bash
+pip install playwright==1.65.1
+python -m playwright install chromium
+python scripts/browser_smoke.py
 ```
 
-> Fișierele de deployment (nginx vhost, `video.service`, `/etc/video.env`) sunt
-> ținute **în afara git-ului** (`.gitignore`).
+The browser test starts its own loopback server and temporary database. It exercises public preview, login, room discovery, favorites, real-time message exchange, bookmarks, reporting, mobile overflow and group call media.
 
-## 📝 Protocol WebSocket (rezumat)
+### Self-hosted browser dependencies
 
-Server → client la conectare: `welcome` (`peer_id`-ul tău + `call_count`).
+`package-lock.json` pins the upstream Bootstrap, Popper and Bootstrap Icons packages. Node is needed only to verify or deliberately update these vendored assets. The application serves the committed dist files.
 
-Client → server: `{ "message": "..." }`, `{ "type": "typing", ... }`,
-`{ "type": "delete_message", "id": N }`, `{ "type": "call_join" }` /
-`call_leave` / `{ "type": "call_present", "to": "<peer>" }` și
-`{ "type": "webrtc_signal", "to": "<peer>", "kind": "offer|answer|candidate", "payload": … }`.
+```bash
+npm ci --ignore-scripts
+python scripts/vendor_assets.py --check
+npm audit --omit=dev --audit-level=moderate
+```
 
-Server → client: `message` (cu `id` + `iso`), `message_deleted`, `user_join`,
-`user_leave`, `presence`, `typing`, `error`, `room_deleted`, `call_joined`,
-`call_denied`, `call_join`, `call_leave`, `call_present` și `webrtc_signal`
-(cu `from_user` + `from_peer`). Toate identitățile sunt ștampilate server-side.
+After an intentional version change, regenerate the assets with `python scripts/vendor_assets.py`, run the checks and review the vendor diff. The script retains upstream license files and removes only references to source maps that the deployment does not ship.
+
+## Project layout
+
+- `websocket_project/` — Django settings, HTTP/ASGI routing and production security configuration.
+- `chat/` — models, authorization, HTTP views, WebSocket consumers, templates, static assets and migrations.
+- `chat/tests/` — domain, HTTP, security, moderation and WebSocket regression tests.
+- `scripts/` — SQLite backup, browser integration smoke test and vendor asset verification.
+- `.github/workflows/ci.yml` — automated checks.

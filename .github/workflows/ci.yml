@@ -2,66 +2,125 @@ name: CI
 
 on:
   push:
-    branches: [ master ]
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DJANGO_SECRET_KEY: ci-secret-not-used-in-production-0123456789abcdef0123456789abcdef
+  DJANGO_DEBUG: 'False'
+  DJANGO_ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.13'
-      - name: Ruff
-        run: pipx run ruff check .
+          python-version: '3.14'
+      - name: Python and JavaScript syntax checks
+        run: |
+          pipx run --spec ruff==0.15.21 ruff check .
+          node --check chat/static/js/lobby.js
+          node --check chat/static/sw.js
 
   audit:
-    # Known vulnerable dependencies must fail the security check.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.13'
-      - name: pip-audit
+          python-version: '3.14'
+      - name: Audit production dependencies
         run: pipx run --spec pip-audit==2.10.1 pip-audit -r requirements.txt
+      - name: Verify and audit browser assets
+        run: |
+          npm ci --ignore-scripts --no-audit --fund=false
+          python scripts/vendor_assets.py --check
+          npm audit --omit=dev --audit-level=moderate
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.12', '3.13']
-
-    env:
-      # Test-only value; production uses a real secret from the environment.
-      DJANGO_SECRET_KEY: ci-secret-not-used-in-production-0123456789abcdef0123456789abcdef
-      DJANGO_DEBUG: 'False'
-      DJANGO_ALLOWED_HOSTS: testserver,localhost,127.0.0.1
-
+        python-version: ['3.12', '3.13', '3.14']
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: System and deployment security check
-        run: python manage.py check --deploy
-
-      - name: Check for missing migrations
-        run: python manage.py makemigrations --check --dry-run
-
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Deployment checks, migrations and static manifest
+        run: |
+          python manage.py check --deploy --fail-level WARNING
+          python manage.py makemigrations --check --dry-run
+          python manage.py collectstatic --noinput -v 0
       - name: Run tests
-        run: python manage.py test -v2
+        run: python manage.py test -v 2
+      - name: Verify SQLite backup and missing-source handling
+        if: matrix.python-version == '3.14'
+        run: |
+          export DJANGO_DATABASE_PATH="$RUNNER_TEMP/backup-test.sqlite3"
+          export BACKUP_DIR="$RUNNER_TEMP/video-backup-test"
+          python manage.py migrate --noinput -v 0
+          bash scripts/backup_db.sh
+          if DJANGO_DATABASE_PATH="$RUNNER_TEMP/missing-source.sqlite3" bash scripts/backup_db.sh; then
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/missing-source.sqlite3"
+          gzip -t "$BACKUP_DIR"/db-*.sqlite3.gz
+
+
+  redis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:8.0.5-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Test with Redis channel layer and cache
+        run: python manage.py test -v 2
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: python -m pip install -r requirements.txt playwright==1.65.1
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify mobile chat, moderation and WebRTC media
+        run: python scripts/browser_smoke.py

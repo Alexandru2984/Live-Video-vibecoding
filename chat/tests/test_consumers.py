@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from asgiref.sync import async_to_sync, sync_to_async
 from channels.routing import URLRouter
@@ -20,13 +21,18 @@ def application():
     return URLRouter(chat.routing.websocket_urlpatterns)
 
 
-async def drain(comm, timeout=0.06):
+async def drain(comm, timeout=0.15):
     out = []
     while True:
         try:
-            out.append(await asyncio.wait_for(comm.receive_json_from(), timeout=timeout))
-        except Exception:
+            event = await asyncio.wait_for(comm.receive_output(timeout=5), timeout=timeout)
+        except TimeoutError:
             break
+        if event['type'] == 'websocket.close':
+            break
+        if event['type'] != 'websocket.send':
+            raise AssertionError(f'Unexpected socket event: {event["type"]}')
+        out.append(json.loads(event['text']))
     return out
 
 
