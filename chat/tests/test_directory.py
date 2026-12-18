@@ -56,3 +56,6 @@ class DirectoryTests(TestCase):
         self.assertEqual(len(self.entries()), 24)
         self.assertEqual(len(self.entries(page=2)), 7)
         self.assertEqual([room.name for room in self.entries(q='topic_19')], ['topic_19'])
+        self.room.topic = 'meeting agenda'
+        self.room.save()
+        self.assertEqual([room.name for room in self.entries(q='agenda')], ['general'])

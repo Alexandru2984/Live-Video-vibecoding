@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 
 ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯')
@@ -114,8 +115,12 @@ class Message(models.Model):
             models.Index(fields=['room', '-id'], name='chat_msg_room_newest'),
         ]
 
+    def clean(self):
+        if self.reply_to_id and self.reply_to.room_id != self.room_id:
+            raise ValidationError({'reply_to': 'Reply must reference a message in the same room.'})
+
     def serialize_reply(self):
-        if not self.reply_to_id or not self.reply_to:
+        if not self.reply_to_id or not self.reply_to or self.reply_to.room_id != self.room_id:
             return None
         return {
             'id': self.reply_to.id,

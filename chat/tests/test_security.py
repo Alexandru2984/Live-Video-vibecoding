@@ -285,3 +285,20 @@ class CredentialWorkLimitTests(TestCase):
         record = logging.LogRecord('django.request', logging.WARNING, '', 0, 'Not Found: %s', ('/join/synthetic-token/',), None)
         RedactInviteFilter().filter(record)
         self.assertNotIn('synthetic-token', record.getMessage())
+
+
+class ReplyBoundaryTests(TestCase):
+    def test_corrupted_cross_room_reply_does_not_expose_private_content(self):
+        from django.core.exceptions import ValidationError
+        from chat.models import Message
+        user = User.objects.create_user('reply_reader')
+        owner = User.objects.create_user('reply_owner')
+        public = ChatRoom.objects.create(name='reply_public')
+        private = ChatRoom.objects.create(name='reply_private', is_private=True, owner=owner)
+        secret = Message.objects.create(room=private, user=owner, content='private reply sentinel')
+        reply = Message.objects.create(room=public, user=owner, content='public reply', reply_to=secret)
+        with self.assertRaises(ValidationError):
+            reply.clean()
+        self.client.force_login(user)
+        self.assertNotContains(self.client.get('/room/reply_public/'), 'private reply sentinel')
+        self.assertIsNone(self.client.get('/room/reply_public/messages/').json()['messages'][0]['reply_to'])

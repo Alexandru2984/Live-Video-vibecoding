@@ -46,9 +46,9 @@
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
                 <li><a class="dropdown-item small" href="{% url 'chat:room_export' room_name %}?format=txt">
-                    <i aria-hidden="true" class="bi bi-file-earmark-text"></i> Transcript (.txt)</a></li>
+                    <i aria-hidden="true" class="bi bi-file-earmark-text"></i> Ultimele 500 de mesaje (.txt)</a></li>
                 <li><a class="dropdown-item small" href="{% url 'chat:room_export' room_name %}?format=json">
-                    <i aria-hidden="true" class="bi bi-filetype-json"></i> Arhivă (.json)</a></li>
+                    <i aria-hidden="true" class="bi bi-filetype-json"></i> Ultimele 500 de mesaje (.json)</a></li>
             </ul>
         </div>
         <button id="mobileSidebarBtn" type="button" class="btn btn-sm btn-outline-primary d-lg-none"
@@ -229,7 +229,7 @@
                                         </span>
                                     </div>
 
-                                    {% if message.reply_to %}
+                                    {% if message.reply_to and message.reply_to.room_id == message.room_id %}
                                         <div class="reply-quote" role="button" tabindex="0" data-jump-id="{{ message.reply_to.id }}">
                                             <i aria-hidden="true" class="bi bi-reply-fill"></i>
                                             <strong>@{{ message.reply_to.user.username }}:</strong>
@@ -1799,13 +1799,15 @@
     function createPeer(remotePeerId, username) {
         const polite = myPeerId < remotePeerId;
         const pc = new RTCPeerConnection(iceConfig);
-        const state = { pc: pc, username: username, makingOffer: false, ignoreOffer: false, polite: polite };
+        const state = { pc: pc, username: username, makingOffer: false, ignoreOffer: false, polite: polite, videoSender: null };
         peers.set(remotePeerId, state);
 
         if (localStream) localStream.getTracks().forEach(function (t) {
             const track = (t.kind === 'video' && screenTrack) ? screenTrack : t;
-            pc.addTrack(track, localStream);
+            const sender = pc.addTrack(track, localStream);
+            if (track.kind === 'video') state.videoSender = sender;
         });
+        if (screenTrack && !state.videoSender) state.videoSender = pc.addTrack(screenTrack, localStream);
 
         pc.onnegotiationneeded = async function () {
             try {
@@ -1896,10 +1898,8 @@
 
     function replaceOutgoingVideo(track) {
         peers.forEach(function (st) {
-            const sender = st.pc.getSenders().find(function (s) {
-                return s.track && s.track.kind === 'video';
-            });
-            if (sender) sender.replaceTrack(track).catch(function () {});
+            if (st.videoSender) st.videoSender.replaceTrack(track).catch(function () {});
+            else if (track) st.videoSender = st.pc.addTrack(track, localStream);
         });
     }
 
@@ -1932,7 +1932,7 @@
         try { screenTrack.stop(); } catch (e) {}
         screenTrack = null;
         const camera = localStream && localStream.getVideoTracks()[0];
-        if (camera) replaceOutgoingVideo(camera);
+        replaceOutgoingVideo(camera || null);
         localVideo.srcObject = localStream;
         updateScreenUI();
     }

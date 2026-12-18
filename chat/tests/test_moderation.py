@@ -41,6 +41,17 @@ class ModerationTests(TestCase):
         self.room.members.remove(self.reader)
         self.assertEqual(self.client.post(self.base + 'report/', payload).status_code, 404)
 
+    def test_account_export_includes_new_preferences_without_other_users_content(self):
+        self.client.post(self.base + 'save/', {'saved': 'true'})
+        self.client.post(self.base + 'report/', {'category': 'spam'})
+        self.client.post('/room/private/favorite/', {'favorite': 'true'})
+        data = self.client.get('/account/export/').json()
+        self.assertEqual(data['saved_message_ids'], [self.message.pk])
+        self.assertEqual(data['reports'][0]['category'], 'spam')
+        self.assertTrue(data['room_preferences'][0]['is_favorite'])
+        self.assertEqual(data['messages'], [])
+        self.assertFalse(data['messages_truncated'])
+
     def test_private_room_member_can_leave(self):
         self.assertRedirects(self.client.post('/room/private/leave/'), '/')
         self.assertFalse(self.room.can_access(self.reader))

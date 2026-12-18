@@ -28,7 +28,7 @@ from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidd
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import content_disposition_header, url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 
 from .consumers import _presence_list
@@ -92,7 +92,7 @@ def index(request):
     kind = request.GET.get('kind', 'all')
     if query:
         rooms = rooms.filter(
-            Q(name__icontains=query) | Q(description__icontains=query)
+            Q(name__icontains=query) | Q(description__icontains=query) | Q(topic__icontains=query)
             | Q(dm_user_low__username__icontains=query) | Q(dm_user_high__username__icontains=query)
         )
     filters = {'all': Q()}
@@ -606,21 +606,27 @@ def room_export(request, room_name):
         chat_room.messages
         .select_related('user', 'reply_to__user')
         .prefetch_related('reactions__user')
-        .order_by('-id')[:500]
+        .order_by('-id')[:501]
     )
+    truncated = len(msgs) > 500
+    msgs = msgs[:500]
     msgs.reverse()
     fmt = (request.GET.get('format') or 'json').lower()
     if fmt == 'txt':
         now_str = timezone.localtime().strftime('%Y-%m-%d %H:%M')
         lines = [
             f'# Transcript #{chat_room.name} — exportat la {now_str}',
+            ('Ultimele 500 de mesaje (există mesaje mai vechi).'
+             if truncated else 'Istoric disponibil.'),
             '',
         ]
         for m in msgs:
             ts = timezone.localtime(m.timestamp).strftime('%Y-%m-%d %H:%M')
             lines.append(f'[{ts}] {m.user.username}: {m.content}')
         resp = HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
-        resp['Content-Disposition'] = f'attachment; filename="{chat_room.name}-transcript.txt"'
+        resp['Content-Disposition'] = content_disposition_header(
+            True, f'{chat_room.name}-transcript.txt',
+        )
         return resp
 
     payload = {
@@ -628,13 +634,14 @@ def room_export(request, room_name):
         'description': chat_room.description,
         'topic': chat_room.topic,
         'exported_at': timezone.localtime().isoformat(),
+        'messages_truncated': truncated,
         'messages': [_serialize_message(m) for m in msgs],
     }
     resp = HttpResponse(
         json.dumps(payload, ensure_ascii=False, indent=2),
         content_type='application/json; charset=utf-8',
     )
-    resp['Content-Disposition'] = f'attachment; filename="{chat_room.name}-export.json"'
+    resp['Content-Disposition'] = content_disposition_header(True, f'{chat_room.name}-export.json')
     return resp
 
 
@@ -767,7 +774,7 @@ def account_export(request):
     own_messages = list(
         Message.objects.filter(user=request.user)
         .select_related('room')
-        .order_by('-id')[:1000]
+        .order_by('-id')[:1001]
     )
     payload = {
         'username': request.user.username,
@@ -783,6 +790,16 @@ def account_export(request):
         'owned_rooms': list(
             ChatRoom.objects.filter(owner=request.user).values_list('name', flat=True)
         ),
+        'room_preferences': list(RoomPreference.objects.filter(user=request.user).values(
+            'room__name', 'is_favorite', 'last_read_id',
+        )),
+        'saved_message_ids': list(SavedMessage.objects.filter(user=request.user).values_list(
+            'message_id', flat=True,
+        )),
+        'reports': list(MessageReport.objects.filter(reporter=request.user).values(
+            'message_id', 'category', 'details',
+        )),
+        'messages_truncated': len(own_messages) > 1000,
         'messages': [
             {
                 'id': m.id,
@@ -790,14 +807,16 @@ def account_export(request):
                 'content': m.content,
                 'timestamp': timezone.localtime(m.timestamp).isoformat(),
             }
-            for m in own_messages
+            for m in own_messages[:1000]
         ],
     }
     resp = HttpResponse(
         json.dumps(payload, ensure_ascii=False, indent=2),
         content_type='application/json; charset=utf-8',
     )
-    resp['Content-Disposition'] = f'attachment; filename="{request.user.username}-data-export.json"'
+    resp['Content-Disposition'] = content_disposition_header(
+        True, f'{request.user.username}-data-export.json',
+    )
     return resp
 
 
