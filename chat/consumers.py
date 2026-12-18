@@ -13,6 +13,7 @@ from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 
 from .groups import room_group_name
@@ -896,7 +897,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             message=msg, user=self.user, emoji=emoji,
         ).delete()
         if not deleted:
-            MessageReaction.objects.create(message=msg, user=self.user, emoji=emoji)
+            MessageReaction.objects.get_or_create(message=msg, user=self.user, emoji=emoji)
         # Re-read reactions with users to serialize the updated list.
         msg_with_reactions = (
             Message.objects.filter(pk=msg.pk)
@@ -951,10 +952,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
         room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None or not room.can_access(self.user):
             return None
-        poll = Poll.objects.create(room=room, creator=self.user, question=question)
-        PollOption.objects.bulk_create([
-            PollOption(poll=poll, text=opt_text) for opt_text in options
-        ])
+        with transaction.atomic():
+            poll = Poll.objects.create(room=room, creator=self.user, question=question)
+            PollOption.objects.bulk_create([
+                PollOption(poll=poll, text=opt_text) for opt_text in options
+            ])
         poll_full = (
             Poll.objects.filter(pk=poll.pk)
             .select_related('creator')

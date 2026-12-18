@@ -240,11 +240,22 @@ class CredentialWorkLimitTests(TestCase):
         from django.conf import settings
         from django.core.cache import cache
         from unittest.mock import patch
-        cache.set('login-rl:user:limited', settings.LOGIN_RATE_LIMIT)
+        from chat.security import login_rate_keys
+        from django.test import RequestFactory
+        keys = login_rate_keys(RequestFactory().post('/login/', {'username': 'limited'}))
+        cache.set(keys[1], settings.LOGIN_RATE_LIMIT)
         with patch('django.contrib.auth.forms.authenticate') as authenticate:
             response = self.client.post('/login/', {'username': 'limited', 'password': 'wrong'})
         self.assertContains(response, 'Prea multe încercări')
         authenticate.assert_not_called()
+
+    def test_normalized_usernames_share_attempt_budget(self):
+        from chat.security import login_rate_keys
+        from django.test import RequestFactory
+        factory = RequestFactory()
+        normal = login_rate_keys(factory.post('/login/', {'username': 'limited'}))
+        alternate = login_rate_keys(factory.post('/login/', {'username': ' ｌｉｍｉｔｅｄ '}))
+        self.assertEqual(normal, alternate)
 
     def test_locked_password_change_never_checks_password(self):
         from django.conf import settings

@@ -1,5 +1,7 @@
+import hashlib
 import logging
 import re
+import unicodedata
 from ipaddress import ip_address
 
 from django.conf import settings
@@ -29,14 +31,32 @@ def client_ip(request):
 
 
 def bump_rate(key, window):
-    """Atomically count one event; returns the count inside the window."""
-    if cache.add(key, 1, window):
-        return 1
-    try:
-        return cache.incr(key)
-    except ValueError:
-        cache.add(key, 1, window)
-        return 1
+    """Atomically count one event; retry if the counter expires during increment."""
+    for _ in range(3):
+        if cache.add(key, 1, window):
+            return 1
+        try:
+            return cache.incr(key)
+        except ValueError:
+            continue
+    # Fail closed if a rapidly expiring or evicting cache cannot retain the counter.
+    return 2 ** 63 - 1
+
+
+def login_rate_keys(request):
+    raw_username = request.POST.get('username', '').strip()[:150]
+    username = unicodedata.normalize('NFKC', raw_username).casefold()
+    digest = hashlib.sha256(username.encode('utf-8')).hexdigest()
+    return [f'login-rl:ip:{client_ip(request)}', f'login-rl:user:{digest}']
+
+
+def login_rate_blocked(keys):
+    limit = settings.LOGIN_RATE_LIMIT
+    if any(cache.get(key, 0) >= limit for key in keys):
+        return True
+    # Reserve a separate attempt budget before password hashing. Parallel
+    # requests cannot all pass the failed-attempt check before any fail.
+    return any(bump_rate(f'{key}:attempt', 600) > limit * 2 for key in keys)
 
 
 MAX_DATABASE_ID = 2 ** 63 - 1

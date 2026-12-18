@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import time
@@ -9,6 +10,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from redis.exceptions import RedisError
 from django.conf import settings
 from django.contrib import messages as flash
 from django.contrib.auth import get_user_model, login, logout, views as auth_views
@@ -36,7 +38,21 @@ from .models import (
     ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, MessageReport,
     RoomPreference, SavedMessage, UserProfile,
 )
-from .security import bump_rate as _bump_rate, client_ip as _client_ip, parse_id, valid_text
+from .security import (
+    bump_rate as _bump_rate, client_ip as _client_ip, login_rate_blocked, login_rate_keys,
+    parse_id, valid_text,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def notify_room(room_id, event):
+    """Publish committed room changes without undoing a successful database operation."""
+    try:
+        async_to_sync(get_channel_layer().group_send)(room_group_name(room_id), event)
+    except (RedisError, TimeoutError):
+        logger.warning('A room notification could not be delivered.')
+
 
 # How many messages a history page returns.
 HISTORY_PAGE_SIZE = 30
@@ -232,6 +248,8 @@ def room_messages(request, room_name):
     ?after=<id>:  messages newer than <id>, oldest-first (reconnect catch-up;
                   repeat with the newest received id while has_more is true).
     """
+    if _bump_rate(f'room-history:{request.user.pk}', 60) > 240:
+        return JsonResponse({'error': 'Prea multe solicitări.'}, status=429)
     chat_room = get_object_or_404(ChatRoom, name=room_name)
     if not chat_room.can_access(request.user):
         return JsonResponse({'error': 'forbidden'}, status=403)
@@ -269,6 +287,8 @@ def room_messages(request, room_name):
 @login_required
 def room_search(request, room_name):
     """Search message history inside a room by content or author username."""
+    if _bump_rate(f'room-search:{request.user.pk}', 60) > 60:
+        return JsonResponse({'error': 'Prea multe căutări.'}, status=429)
     chat_room = get_object_or_404(ChatRoom, name=room_name)
     if not chat_room.can_access(request.user):
         return JsonResponse({'error': 'forbidden'}, status=403)
@@ -503,10 +523,7 @@ def room_kick_member(request, room_name):
             invite_version=F('invite_version') + 1,
         )
         chat_room.members.remove(target)
-    async_to_sync(get_channel_layer().group_send)(
-        room_group_name(chat_room.pk),
-        {'type': 'member_kicked', 'username': target.username},
-    )
+    notify_room(chat_room.pk, {'type': 'member_kicked', 'username': target.username})
     return JsonResponse({'success': True, 'username': target.username})
 
 
@@ -517,7 +534,7 @@ def room_leave(request, room_name):
     if not chat_room.is_private or chat_room.is_direct or chat_room.owner_id == request.user.pk:
         return HttpResponseForbidden('Nu poți părăsi această cameră.')
     chat_room.members.remove(request.user)
-    async_to_sync(get_channel_layer().group_send)(room_group_name(chat_room.pk), {
+    notify_room(chat_room.pk, {
         'type': 'member_kicked', 'username': request.user.username,
         'error': 'Ai părăsit camera.',
     })
@@ -561,8 +578,8 @@ def room_update(request, room_name):
     elif changes:
         ChatRoom.objects.filter(pk=chat_room.pk).update(**changes)
     chat_room.refresh_from_db()
-    async_to_sync(get_channel_layer().group_send)(
-        room_group_name(chat_room.pk), {
+    notify_room(
+        chat_room.pk, {
             'type': 'room_access_changed',
             'is_private': chat_room.is_private,
             'description': chat_room.description,
@@ -580,6 +597,8 @@ def room_update(request, room_name):
 @login_required
 def room_export(request, room_name):
     """Export room conversation history as JSON or plain-text transcript."""
+    if _bump_rate(f'room-export:{request.user.pk}', 60) > 6:
+        return JsonResponse({'error': 'Prea multe exporturi.'}, status=429)
     chat_room = get_object_or_404(ChatRoom, name=room_name)
     if not chat_room.can_access(request.user):
         return HttpResponseForbidden('Acces interzis.')
@@ -742,6 +761,8 @@ def profile_view(request):
 @login_required
 def account_export(request):
     """Self-service GDPR/privacy export of the user's own account data and messages."""
+    if _bump_rate(f'account-export:{request.user.pk}', 60) > 3:
+        return JsonResponse({'error': 'Prea multe exporturi.'}, status=429)
     profile = UserProfile.objects.filter(user=request.user).first()
     own_messages = list(
         Message.objects.filter(user=request.user)
@@ -788,9 +809,9 @@ def room_delete(request, room_name):
     if chat_room.owner_id != request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate șterge camera.'}, status=403)
-    group = room_group_name(chat_room.pk)
+    room_id = chat_room.pk
     chat_room.delete()
-    async_to_sync(get_channel_layer().group_send)(group, {'type': 'room_deleted'})
+    notify_room(room_id, {'type': 'room_deleted'})
     return JsonResponse({'success': True})
 
 
@@ -965,12 +986,8 @@ class CustomLoginView(auth_views.LoginView):
     redirect_authenticated_user = True
 
     def post(self, request, *args, **kwargs):
-        username = (request.POST.get('username') or '').strip().lower()[:150]
-        self._rate_keys = [
-            f'login-rl:ip:{_client_ip(request)}',
-            f'login-rl:user:{username}',
-        ]
-        if any(cache.get(k, 0) >= settings.LOGIN_RATE_LIMIT for k in self._rate_keys):
+        self._rate_keys = login_rate_keys(request)
+        if login_rate_blocked(self._rate_keys):
             kwargs = self.get_form_kwargs()
             kwargs.pop('data', None)
             kwargs.pop('files', None)
@@ -1040,19 +1057,17 @@ def delete_account(request):
             error = 'Prea multe încercări eșuate. Așteaptă câteva minute.'
         elif request.user.check_password(request.POST.get('password', '')):
             user = request.user
-            private_rooms = list(
-                ChatRoom.objects.filter(
-                    Q(owner=user, is_private=True) | Q(dm_user_low=user) | Q(dm_user_high=user)
-                ).values_list('pk', flat=True)
-            )
-            channel_layer = get_channel_layer()
-            for room_id in private_rooms:
-                async_to_sync(channel_layer.group_send)(
-                    room_group_name(room_id), {'type': 'room_deleted'},
+            with transaction.atomic():
+                private_rooms = list(
+                    ChatRoom.objects.filter(
+                        Q(owner=user, is_private=True) | Q(dm_user_low=user) | Q(dm_user_high=user)
+                    ).values_list('pk', flat=True)
                 )
-            ChatRoom.objects.filter(owner=user, is_private=True).delete()
+                ChatRoom.objects.filter(owner=user, is_private=True).delete()
+                user.delete()
             logout(request)
-            user.delete()
+            for room_id in private_rooms:
+                notify_room(room_id, {'type': 'room_deleted'})
             flash.success(request, 'Contul și mesajele tale au fost șterse definitiv.')
             return redirect('chat:index')
         else:

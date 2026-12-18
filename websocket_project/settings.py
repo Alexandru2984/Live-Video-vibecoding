@@ -67,6 +67,18 @@ if PUBLIC_ORIGIN:
             or (not DEBUG and origin.scheme != 'https')):
         raise ImproperlyConfigured('DJANGO_PUBLIC_ORIGIN must be an absolute HTTPS origin.')
 
+# Production WebSocket origins are scheme- and port-specific. Local development
+# uses ALLOWED_HOSTS because the development server port is variable.
+WEBSOCKET_ORIGINS = _env_list('DJANGO_WEBSOCKET_ORIGINS', PUBLIC_ORIGIN)
+if not DEBUG:
+    for value in WEBSOCKET_ORIGINS:
+        parsed = urlsplit(value)
+        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username
+                or parsed.path or parsed.query or parsed.fragment or '*' in value):
+            raise ImproperlyConfigured('DJANGO_WEBSOCKET_ORIGINS requires exact HTTPS origins.')
+    if not WEBSOCKET_ORIGINS:
+        raise ImproperlyConfigured('At least one production WebSocket origin is required.')
+
 # We sit behind nginx/Cloudflare which terminate TLS, so trust the proxy header.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 TRUSTED_PROXY_NETWORKS = tuple(

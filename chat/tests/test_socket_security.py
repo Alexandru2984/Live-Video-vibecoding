@@ -82,7 +82,7 @@ class SocketAccessSecurityTests(TransactionTestCase):
         async def body():
             reader = WebsocketCommunicator(
                 full_application, '/ws/chat/access_test/', headers=[
-                    (b'origin', b'http://testserver'),
+                    (b'origin', b'https://video.micutu.com'),
                     (b'cookie', f'sessionid={cookie}'.encode()),
                 ],
             )
@@ -136,6 +136,22 @@ class SocketAccessSecurityTests(TransactionTestCase):
             )
             self.assertFalse((await reader.connect())[0])
             await reader.disconnect()
+        async_to_sync(body)()
+
+    def test_insecure_or_local_origins_are_rejected_in_production(self):
+        from websocket_project.asgi import application as full_application
+        self.client.force_login(self.reader)
+        cookie = self.client.cookies['sessionid'].value
+
+        async def body():
+            for origin in (b'http://video.micutu.com', b'https://localhost:443'):
+                reader = WebsocketCommunicator(
+                    full_application, '/ws/chat/access_test/', headers=[
+                        (b'origin', origin), (b'cookie', f'sessionid={cookie}'.encode()),
+                    ],
+                )
+                self.assertFalse((await reader.connect())[0])
+                await reader.disconnect()
         async_to_sync(body)()
 
 
