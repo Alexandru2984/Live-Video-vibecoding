@@ -31,37 +31,25 @@
             submit.textContent = 'Creează camera';
         });
     }
-    const search = document.getElementById('roomSearchInput');
-    const filters = document.getElementById('roomFilterPills');
-    const rooms = Array.from(document.querySelectorAll('.room-item'));
-    const empty = document.getElementById('noRoomsMatch');
-    const count = document.getElementById('visibleRoomsCount');
-    let activeFilter = 'all';
-    function applyFilter() {
-        if (!rooms.length) return;
-        const query = search.value.trim().toLocaleLowerCase('ro');
-        let shown = 0;
-        rooms.forEach(function (room) {
-            const privateRoom = room.dataset.private === 'true';
-            const matchesFilter = activeFilter === 'all' ||
-                (activeFilter === 'public' && !privateRoom) ||
-                (activeFilter === 'private' && privateRoom) ||
-                (activeFilter === 'mine' && room.dataset.mine === 'true');
-            const matchesQuery = (room.dataset.name + ' ' + room.dataset.desc).includes(query);
-            room.classList.toggle('d-none', !matchesFilter || !matchesQuery);
-            if (matchesFilter && matchesQuery) shown++;
+    const direct = document.getElementById('directMessageForm');
+    if (direct) {
+        const feedback = document.getElementById('directFeedback');
+        const button = direct.querySelector('button');
+        direct.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            button.disabled = true;
+            feedback.textContent = 'Se deschide…';
+            try {
+                const response = await fetch(direct.action, {
+                    method: 'POST', body: new FormData(direct),
+                    headers: {'X-Requested-With': 'XMLHttpRequest'},
+                });
+                const data = await response.json();
+                if (response.ok && data.success) { window.location.assign(data.url); return; }
+                feedback.textContent = data.error || 'Conversația nu este disponibilă.';
+            } catch (_) {
+                feedback.textContent = 'Conversația nu este disponibilă. Verifică numele și conexiunea.';
+            } finally { button.disabled = false; }
         });
-        empty.classList.toggle('d-none', shown > 0);
-        count.textContent = shown + (shown === 1 ? ' cameră' : ' camere');
     }
-    if (search) search.addEventListener('input', applyFilter);
-    if (filters) filters.addEventListener('click', function (event) {
-        const button = event.target.closest('button[data-filter]');
-        if (!button) return;
-        activeFilter = button.dataset.filter;
-        filters.querySelectorAll('button').forEach(function (item) {
-            item.setAttribute('aria-pressed', String(item === button));
-        });
-        applyFilter();
-    });
 })();

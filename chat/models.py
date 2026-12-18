@@ -83,6 +83,18 @@ class ChatRoom(models.Model):
         return self.name
 
 
+class RoomPreference(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='room_preferences')
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='preferences')
+    is_favorite = models.BooleanField(default=False)
+    last_read_id = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'room'], name='chat_unique_room_preference'),
+        ]
+
+
 class Message(models.Model):
     room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='messages')
     user = models.ForeignKey(User, on_delete=models.CASCADE)

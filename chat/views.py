@@ -16,9 +16,11 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.staticfiles import finders
 from django.core import signing
 from django.core.cache import cache
+from django.core.paginator import Paginator
 from django.db import connections
 from django.db import transaction
-from django.db.models import Count, F, Max, Q
+from django.db.models import BigIntegerField, Count, Exists, F, Max, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse, reverse_lazy
@@ -28,7 +30,9 @@ from django.views.decorators.http import require_http_methods
 from .consumers import _presence_list
 from .forms import RegistrationForm
 from .groups import room_group_name
-from .models import ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, UserProfile
+from .models import (
+    ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, RoomPreference, UserProfile,
+)
 from .security import bump_rate as _bump_rate, client_ip as _client_ip, parse_id
 
 # How many messages a history page returns.
@@ -62,21 +66,90 @@ def _serialize_message(m):
 
 
 def index(request):
-    """Pagina principală cu lista camerelor de chat"""
+    """Server-filtered room directory with per-account favorites and unread counts."""
     rooms = ChatRoom.objects.visible_to(request.user)
-    room_list = list(
-        rooms.select_related('owner', 'dm_user_low', 'dm_user_high')
-        .annotate(
-            message_count=Count('messages', distinct=True),
-            last_activity=Max('messages__timestamp'),
+    query = request.GET.get('q', '').strip()[:100]
+    kind = request.GET.get('kind', 'all')
+    if query:
+        rooms = rooms.filter(
+            Q(name__icontains=query) | Q(description__icontains=query)
+            | Q(dm_user_low__username__icontains=query) | Q(dm_user_high__username__icontains=query)
         )
-        .order_by('-created_at')
-    )
-    for r in room_list:
+    filters = {'all': Q(), 'public': Q(is_private=False), 'private': Q(
+        is_private=True, dm_user_low__isnull=True,
+    )}
+    order = ['-last_activity', '-created_at', '-pk']
+    if request.user.is_authenticated:
+        preferences = RoomPreference.objects.filter(user=request.user, room=OuterRef('pk'))
+        rooms = rooms.annotate(
+            is_favorite=Exists(preferences.filter(is_favorite=True)),
+            has_preference=Exists(preferences),
+            last_read_id=Coalesce(
+                Subquery(preferences.values('last_read_id')[:1]), Value(0),
+                output_field=BigIntegerField(),
+            ),
+        ).annotate(unread_count=Count('messages', filter=(
+            Q(messages__id__gt=F('last_read_id')) & ~Q(messages__user=request.user)
+            & (Q(has_preference=True) | Q(dm_user_low__isnull=False))
+        ), distinct=True))
+        filters.update({
+            'mine': Q(owner=request.user), 'direct': Q(dm_user_low__isnull=False),
+            'favorites': Q(is_favorite=True), 'unread': Q(unread_count__gt=0),
+        })
+        order.insert(0, '-is_favorite')
+    if kind not in filters:
+        kind = 'all'
+    rooms = rooms.filter(filters[kind]).select_related('owner', 'dm_user_low', 'dm_user_high')
+    rooms = rooms.annotate(
+        message_count=Count('messages', distinct=True), last_activity=Max('messages__timestamp'),
+    ).order_by(*order)
+    page = Paginator(rooms, 24).get_page(request.GET.get('page'))
+    for r in page.object_list:
         r.display_name = r.display_name_for(request.user)
-        r.online_users = _presence_list(room_group_name(r.pk))
-        r.online_count = len(r.online_users)
-    return render(request, 'chat/index.html', {'rooms': room_list})
+        r.online_count = len(_presence_list(room_group_name(r.pk)))
+    return render(request, 'chat/index.html', {
+        'rooms': page.object_list, 'page': page, 'query': query, 'kind': kind,
+        'registration_open': settings.ALLOW_REGISTRATION,
+        'room_filters': [(key, label) for key, label in (
+            ('all', 'Toate'), ('favorites', 'Favorite'), ('unread', 'Necitite'),
+            ('public', 'Publice'), ('private', 'Private'), ('direct', 'Mesaje directe'),
+            ('mine', 'Create de mine'),
+        ) if key in filters],
+    })
+
+
+@login_required
+@require_http_methods(['POST'])
+def room_favorite(request, room_name):
+    chat_room = get_object_or_404(ChatRoom.objects.visible_to(request.user), name=room_name)
+    if _bump_rate(f'room-favorite:{request.user.pk}', 60) > 60:
+        return JsonResponse({'error': 'Prea multe modificări.'}, status=429)
+    favorite = request.POST.get('favorite')
+    if favorite not in ('true', 'false'):
+        return JsonResponse({'error': 'invalid favorite'}, status=400)
+    RoomPreference.objects.update_or_create(
+        user=request.user, room=chat_room, defaults={'is_favorite': favorite == 'true'},
+    )
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'is_favorite': favorite == 'true'})
+    return redirect('chat:index')
+
+
+@login_required
+@require_http_methods(['POST'])
+def room_read(request, room_name):
+    chat_room = get_object_or_404(ChatRoom.objects.visible_to(request.user), name=room_name)
+    if _bump_rate(f'room-read:{request.user.pk}', 60) > 120:
+        return JsonResponse({'error': 'Prea multe solicitări.'}, status=429)
+    raw_id = request.POST.get('id')
+    message_id = 0 if raw_id == '0' else parse_id(raw_id)
+    if message_id is None or (message_id and not chat_room.messages.filter(pk=message_id).exists()):
+        return JsonResponse({'error': 'invalid message'}, status=400)
+    preference, _ = RoomPreference.objects.get_or_create(user=request.user, room=chat_room)
+    RoomPreference.objects.filter(pk=preference.pk, last_read_id__lt=message_id).update(
+        last_read_id=message_id,
+    )
+    return JsonResponse({'success': True})
 
 
 @login_required
@@ -118,7 +191,9 @@ def room(request, room_name):
         .prefetch_related('options__votes__user')[:5]
     ]
 
+    preference = RoomPreference.objects.filter(user=request.user, room=chat_room).first()
     return render(request, 'chat/room.html', {
+        'preference': preference,
         'room_name': room_name,
         'room_title': chat_room.display_name_for(request.user),
         'chat_room': chat_room,
@@ -147,19 +222,22 @@ def room_messages(request, room_name):
         .prefetch_related('reactions__user')
     )
 
-    after = parse_id(request.GET.get('after'))
+    raw_after = request.GET.get('after')
+    after = 0 if raw_after == '0' else parse_id(raw_after)
     before = parse_id(request.GET.get('before'))
     if ('after' in request.GET and after is None) or ('before' in request.GET and before is None):
         return JsonResponse({'error': 'invalid cursor'}, status=400)
     if after is not None:
-        page = list(qs.filter(id__gt=after).order_by('id')[:HISTORY_PAGE_SIZE])
-        has_more = len(page) == HISTORY_PAGE_SIZE
+        page = list(qs.filter(id__gt=after).order_by('id')[:HISTORY_PAGE_SIZE + 1])
+        has_more = len(page) > HISTORY_PAGE_SIZE
+        page = page[:HISTORY_PAGE_SIZE]
     else:
         newest_first = qs.order_by('-id')
         if before is not None:
             newest_first = newest_first.filter(id__lt=before)
-        page = list(newest_first[:HISTORY_PAGE_SIZE])
-        has_more = len(page) == HISTORY_PAGE_SIZE
+        page = list(newest_first[:HISTORY_PAGE_SIZE + 1])
+        has_more = len(page) > HISTORY_PAGE_SIZE
+        page = page[:HISTORY_PAGE_SIZE]
         page.reverse()
 
     data = [_serialize_message(m) for m in page]
@@ -452,7 +530,11 @@ def room_export(request, room_name):
 def start_dm(request, username):
     """Find or create a 1-on-1 private direct-message room with another user."""
     User = get_user_model()
-    target = get_object_or_404(User, username=username, is_active=True)
+    target = User.objects.filter(username=username, is_active=True).first()
+    if target is None:
+        return JsonResponse(
+            {'success': False, 'error': 'Conversația nu este disponibilă.'}, status=404,
+        )
     if target.id == request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Nu poți deschide o conversație privată cu tine însuți.'},
@@ -492,6 +574,20 @@ def start_dm(request, username):
         'room_name': dm_room.name,
         'url': room_url,
     })
+
+
+@login_required
+@require_http_methods(['POST'])
+def start_dm_form(request):
+    username = request.POST.get('username', '').strip()[:150]
+    response = start_dm(request, username)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return response
+    data = json.loads(response.content)
+    if data.get('success'):
+        return redirect('chat:room', room_name=data['room_name'])
+    flash.error(request, data.get('error', 'Conversația nu este disponibilă.'))
+    return redirect('chat:index')
 
 
 @login_required

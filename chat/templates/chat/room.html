@@ -28,10 +28,11 @@
                 </span>
             </h1>
         </div>
-        <span class="badge text-bg-success" id="connectionStatus"><i aria-hidden="true" class="bi bi-wifi"></i> Conectat</span>
+        <span class="badge text-bg-secondary" id="connectionStatus"><i aria-hidden="true" class="bi bi-wifi"></i> Conectare…</span>
     </div>
 
     <div class="d-flex align-items-center gap-1 flex-wrap">
+        <button id="favoriteRoomBtn" type="button" class="btn btn-sm btn-outline-secondary" title="{% if preference.is_favorite %}Elimină din favorite{% else %}Adaugă la favorite{% endif %}" aria-label="{% if preference.is_favorite %}Elimină din favorite{% else %}Adaugă la favorite{% endif %}" aria-pressed="{{ preference.is_favorite|yesno:'true,false,false' }}"><i class="bi bi-star{% if preference.is_favorite %}-fill{% endif %}" aria-hidden="true"></i></button>
         <button id="toggleSearchBtn" type="button" class="btn btn-sm btn-outline-secondary" title="Caută în mesaje" aria-label="Caută în mesaje">
             <i aria-hidden="true" class="bi bi-search"></i> <span class="d-none d-md-inline">Caută</span>
         </button>
@@ -462,6 +463,29 @@
     const isRoomOwnerOrStaff = {% if chat_room.owner_id == user.id or user.is_staff %}true{% else %}false{% endif %};
     const messagesUrl = "{% url 'chat:room_messages' room_name %}";
     const searchUrl = "{% url 'chat:room_search' room_name %}";
+    const csrfToken = document.querySelector('#globalCsrfForm input[name=csrfmiddlewaretoken]').value;
+    async function roomPost(url, data) {
+        return fetch(url, {method: 'POST', body: new URLSearchParams(data), headers: {
+            'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest',
+        }});
+    }
+    const favoriteButton = document.getElementById('favoriteRoomBtn');
+    favoriteButton.addEventListener('click', async function () {
+        favoriteButton.disabled = true;
+        try {
+            const response = await roomPost("{% url 'chat:room_favorite' room_name %}", {
+                favorite: String(favoriteButton.getAttribute('aria-pressed') !== 'true'),
+            });
+            if (!response.ok) throw new Error('Nu am putut modifica favoritele.');
+            const data = await response.json();
+            favoriteButton.setAttribute('aria-pressed', String(data.is_favorite));
+            favoriteButton.querySelector('i').className = 'bi bi-star' + (data.is_favorite ? '-fill' : '');
+            const label = data.is_favorite ? 'Elimină din favorite' : 'Adaugă la favorite';
+            favoriteButton.title = label;
+            favoriteButton.setAttribute('aria-label', label);
+        } catch (error) { showError(error.message); }
+        finally { favoriteButton.disabled = false; }
+    });
     const ALLOWED_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯'];
 
     const chatLog = document.getElementById('chat-log');
@@ -617,6 +641,7 @@
         unreadCount = 0;
         if (unreadPill) unreadPill.classList.add('d-none');
         document.title = baseTitle;
+        scheduleRead();
     }
     function autoScroll(force) {
         if (force || ((!autoScrollCb || autoScrollCb.checked) && isNearBottom())) {
@@ -848,7 +873,10 @@
         }
         const wasNearBottom = isNearBottom();
         const node = buildMessageNode(data);
-        chatLog.appendChild(node);
+        const following = data.id == null ? null : Array.from(
+            chatLog.querySelectorAll('.message[data-mid]')
+        ).find(function (message) { return Number(message.dataset.mid) > data.id; });
+        chatLog.insertBefore(node, following || null);
         renderDaySeparators();
 
         const isOtherUserMsg = data.username !== userName &&
@@ -1026,7 +1054,6 @@
     let socket = null;
     let reconnectDelay = 1000;
     let stopped = false;
-    let hadConnection = false;
 
     function send(obj) {
         if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
@@ -1034,13 +1061,14 @@
 
     function connect() {
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const historyCursor = recoveryCursor ?? latestId;
+        recoveryCursor = historyCursor;
         socket = new WebSocket(proto + '//' + location.host + '/ws/chat/' + encodeURIComponent(roomName) + '/');
 
         socket.onopen = function () {
             reconnectDelay = 1000;
             setStatus('Conectat', 'text-bg-success', 'bi-wifi');
-            if (hadConnection) catchUpHistory();
-            hadConnection = true;
+            catchUpHistory(historyCursor, socket);
         };
         socket.onmessage = function (e) {
             let data; try { data = JSON.parse(e.data); } catch (err) { return; }
@@ -1345,6 +1373,7 @@
     // ---- history / load more / reconnect catch-up -------------------------
     let oldestId = null;
     let latestId = 0;
+    let recoveryCursor = null;
     (function initIdRange() {
         const nodes = chatLog.querySelectorAll('.message[data-mid]');
         nodes.forEach(function (n) {
@@ -1356,24 +1385,61 @@
         if (nodes.length >= 30) loadMoreWrap.classList.remove('d-none');
     })();
 
-    let catchingUp = false;
-    async function catchUpHistory() {
-        if (catchingUp || !latestId) return;
-        catchingUp = true;
+    let readTimer = null;
+    let acknowledgedId = {% if preference %}{{ preference.last_read_id }}{% else %}-1{% endif %};
+    let catchupConnection = null;
+    let pendingRead = false;
+    function scheduleRead() {
+        if (document.hidden || !isNearBottom() || recoveryCursor !== null || pendingRead) return;
+        if (latestId <= acknowledgedId) return;
+        clearTimeout(readTimer);
+        readTimer = setTimeout(async function () {
+            if (document.hidden || !isNearBottom() || recoveryCursor !== null) return;
+            const target = latestId;
+            pendingRead = true;
+            try {
+                const response = await roomPost("{% url 'chat:room_read' room_name %}", {id: String(target)});
+                if (response.ok) acknowledgedId = Math.max(acknowledgedId, target);
+            } catch (_) {
+                // A later visible message or reconnection retries the read marker.
+            } finally {
+                pendingRead = false;
+                if (latestId > target) scheduleRead();
+            }
+        }, 500);
+    }
+
+    async function catchUpHistory(cursor, connection) {
+        catchupConnection = connection;
         try {
-            for (let page = 0; page < 5; page++) {
-                const res = await fetch(messagesUrl + '?after=' + latestId, {
+            while (socket === connection && connection.readyState === WebSocket.OPEN) {
+                const res = await fetch(messagesUrl + '?after=' + cursor, {
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 });
-                if (!res.ok) break;
+                if (!res.ok || socket !== connection) break;
                 const data = await res.json();
-                (data.messages || []).forEach(function (m) { addMessage(m, { silent: true }); });
-                if (!data.has_more) break;
+                const messages = data.messages || [];
+                if (!messages.length) { recoveryCursor = null; break; }
+                messages.forEach(function (message) { addMessage(message, { silent: true }); });
+                cursor = messages[messages.length - 1].id;
+                recoveryCursor = cursor;
+                if (!data.has_more) { recoveryCursor = null; break; }
             }
             autoScroll();
-        } catch (e) {
+        } catch (_) {
+            // Live messages still arrive on the current socket.
         } finally {
-            catchingUp = false;
+            if (catchupConnection === connection) {
+                catchupConnection = null;
+                if (recoveryCursor !== null && socket === connection && connection.readyState === WebSocket.OPEN) {
+                    setTimeout(function () {
+                        if (socket === connection && connection.readyState === WebSocket.OPEN && !catchupConnection) {
+                            catchUpHistory(recoveryCursor, connection);
+                        }
+                    }, 3000);
+                }
+            }
+            scheduleRead();
         }
     }
 
@@ -1409,7 +1475,7 @@
     if (loadMoreBtn) loadMoreBtn.addEventListener('click', loadMore);
     chatLog.addEventListener('scroll', function () {
         if (chatLog.scrollTop < 40 && !loadMoreWrap.classList.contains('d-none')) loadMore();
-        if (isNearBottom()) clearUnread();
+        if (isNearBottom() && !document.hidden) clearUnread();
     });
 
     // ---- message actions delegation (reply, react, edit, pin, delete) -----
