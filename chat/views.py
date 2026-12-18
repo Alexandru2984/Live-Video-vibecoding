@@ -79,9 +79,12 @@ def index(request):
             Q(name__icontains=query) | Q(description__icontains=query)
             | Q(dm_user_low__username__icontains=query) | Q(dm_user_high__username__icontains=query)
         )
-    filters = {'all': Q(), 'public': Q(is_private=False), 'private': Q(
-        is_private=True, dm_user_low__isnull=True,
-    )}
+    filters = {'all': Q()}
+    if request.user.is_authenticated:
+        filters.update({
+            'public': Q(is_private=False),
+            'private': Q(is_private=True, dm_user_low__isnull=True),
+        })
     order = ['-last_activity', '-created_at', '-pk']
     if request.user.is_authenticated:
         preferences = RoomPreference.objects.filter(user=request.user, room=OuterRef('pk'))

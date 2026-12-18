@@ -1542,17 +1542,21 @@
         event.preventDefault();
         const submit = reportForm.querySelector('button[type="submit"]');
         submit.disabled = true;
+        let submitted = false;
         try {
             const response = await roomPost(messagesUrl + reportMessageId + '/report/', new FormData(reportForm));
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Raportul nu a putut fi trimis.');
             reportFeedback.textContent = data.created ? 'Raport trimis.' : 'Ai raportat deja acest mesaj.';
             submit.textContent = 'Raport înregistrat';
+            submitted = true;
         } catch (error) { reportFeedback.textContent = error.message; }
-        finally { submit.disabled = false; }
+        finally { submit.disabled = submitted; }
     });
     document.getElementById('reportMessageModal').addEventListener('hidden.bs.modal', function () {
-        reportForm.querySelector('button[type="submit"]').textContent = 'Trimite raportul';
+        const submit = reportForm.querySelector('button[type="submit"]');
+        submit.textContent = 'Trimite raportul';
+        submit.disabled = false;
     });
 
     // ---- message actions delegation (reply, react, edit, pin, delete) -----
@@ -1954,6 +1958,7 @@
     let handRaised = false;
 
     function updateCallUI() {
+        document.querySelector('.call-panel').classList.toggle('call-active', inCall);
         if (inCall) {
             toggleCallBtn.innerHTML = '<i aria-hidden="true" class="bi bi-telephone-x"></i> Ieși din apel';
             toggleCallBtn.className = 'btn btn-sm btn-danger';

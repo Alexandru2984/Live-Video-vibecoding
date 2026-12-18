@@ -312,4 +312,18 @@
 @media (hover: none) { .emoji-panel button { min-width: 40px; min-height: 40px; } }
 .msg-actions { flex-wrap: wrap; max-width: 100%; }
 .msg-save-btn[aria-pressed="true"], #favoriteRoomBtn[aria-pressed="true"] { color: var(--brand-1); }
-@media (max-width: 479.98px) { .msg-actions { margin-left: 0 !important; width: 100%; } .msg-action-btn, .msg-del { min-width: 36px; min-height: 36px; } }
+@media (max-width: 767.98px) {
+    .room-page .app-main { padding-top: 12px; }
+    .room-page .app-nav { min-height: 60px; }
+    .room-page .room-heading { margin-bottom: 8px; gap: 8px !important; }
+    .room-page .room-heading-title { font-size: 1.45rem; }
+    .room-page .room-description-banner { margin-bottom: 12px; }
+    .room-page .call-panel { margin-bottom: .75rem !important; }
+    .call-panel > .card-header { padding: 10px 12px; }
+    .call-panel:not(.call-active) > .card-body { display: none; }
+    .call-panel:not(.call-active) #videoStatus { display: none; }
+    .chat-card .chat-log { height: clamp(210px, calc(100dvh - 355px), 56dvh); min-height: 210px; padding: 12px; }
+    .message .msg-actions { opacity: 1; }
+    .msg-action-btn, .msg-del { min-width: 36px; min-height: 36px; }
+}
+@media (max-width: 380px) { .message .msg-actions { gap: 0; } .msg-action-btn, .msg-del { min-width: 32px; } }

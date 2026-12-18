@@ -225,7 +225,9 @@ class AuthenticationBoundaryTests(TestCase):
 
     def test_untrusted_forwarded_proto_cannot_change_request_scheme(self):
         response = self.client.get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_FORWARDED_PROTO='https')
-        self.assertContains(response, 'href="http://testserver/"')
+        self.assertFalse(response.wsgi_request.is_secure())
+        self.assertNotIn('Strict-Transport-Security', response)
+        self.assertContains(response, 'href="https://video.micutu.com/"')
 
 
 class CredentialWorkLimitTests(TestCase):
