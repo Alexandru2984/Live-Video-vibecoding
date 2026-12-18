@@ -40,7 +40,11 @@ class ContentSecurityPolicyMiddleware:
             'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
         )
         response.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
-        if getattr(request, 'user', None) and request.user.is_authenticated:
+        is_invite = request.path.startswith('/join/')
+        if is_invite:
+            response['Referrer-Policy'] = 'no-referrer'
+            response['X-Robots-Tag'] = 'noindex, nofollow'
+        if is_invite or (getattr(request, 'user', None) and request.user.is_authenticated):
             # Authenticated lobby/API responses can include private rooms and TURN credentials.
             patch_cache_control(response, private=True, no_store=True, max_age=0)
             patch_vary_headers(response, ('Cookie',))

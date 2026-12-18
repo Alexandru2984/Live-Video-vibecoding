@@ -4,7 +4,20 @@ from django.contrib.auth.models import User
 ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯')
 
 
+class ChatRoomQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        if not user.is_authenticated:
+            return self.filter(is_private=False)
+        regular = models.Q(dm_user_low__isnull=True) & (
+            models.Q(is_private=False) | models.Q(owner=user) | models.Q(members=user)
+        )
+        direct = models.Q(dm_user_low=user) | models.Q(dm_user_high=user)
+        return self.filter(regular | direct).distinct()
+
+
 class ChatRoom(models.Model):
+    objects = ChatRoomQuerySet.as_manager()
+
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
     topic = models.CharField(max_length=250, blank=True)

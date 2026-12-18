@@ -93,6 +93,7 @@ class DirectMessageSecurityTests(TestCase):
         room.members.add(self.mallory)
         self.assertFalse(room.can_access(self.mallory))
         self.client.force_login(self.mallory)
+        self.assertNotContains(self.client.get('/'), room.name)
         token = signing.dumps({'room_id': room.pk, 'v': room.invite_version}, salt=INVITE_SALT)
         self.assertEqual(self.client.get(f'/join/{token}/').status_code, 403)
         self.assertEqual(self.client.get(f'/room/{room.name}/messages/').status_code, 403)
@@ -225,3 +226,49 @@ class AuthenticationBoundaryTests(TestCase):
     def test_untrusted_forwarded_proto_cannot_change_request_scheme(self):
         response = self.client.get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_FORWARDED_PROTO='https')
         self.assertContains(response, 'href="http://testserver/"')
+
+
+class CredentialWorkLimitTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.user = User.objects.create_user('limited', password='synthetic-test-password')
+
+    def test_locked_login_never_attempts_password_verification(self):
+        from django.conf import settings
+        from django.core.cache import cache
+        from unittest.mock import patch
+        cache.set('login-rl:user:limited', settings.LOGIN_RATE_LIMIT)
+        with patch('django.contrib.auth.forms.authenticate') as authenticate:
+            response = self.client.post('/login/', {'username': 'limited', 'password': 'wrong'})
+        self.assertContains(response, 'Prea multe încercări')
+        authenticate.assert_not_called()
+
+    def test_locked_password_change_never_checks_password(self):
+        from django.conf import settings
+        from django.core.cache import cache
+        from unittest.mock import patch
+        self.client.force_login(self.user)
+        cache.set(f'pwchange-rl:user:{self.user.pk}', settings.LOGIN_RATE_LIMIT)
+        with patch.object(User, 'check_password') as check:
+            response = self.client.post('/account/password/', {
+                'old_password': 'wrong', 'new_password1': 'new', 'new_password2': 'new',
+            })
+        self.assertContains(response, 'Prea multe încercări')
+        check.assert_not_called()
+
+    def test_profile_counts_only_public_activity(self):
+        from chat.models import Message
+        private = ChatRoom.objects.create(name='private_activity', is_private=True, owner=self.user)
+        Message.objects.create(room=private, user=self.user, content='private')
+        reader = User.objects.create_user('profile_reader')
+        self.client.force_login(reader)
+        response = self.client.get('/users/limited/profile/').json()
+        self.assertEqual(response['message_count'], 0)
+
+    def test_invite_log_redacts_tokens(self):
+        import logging
+        from chat.security import RedactInviteFilter
+        record = logging.LogRecord('django.request', logging.WARNING, '', 0, 'Not Found: %s', ('/join/synthetic-token/',), None)
+        RedactInviteFilter().filter(record)
+        self.assertNotIn('synthetic-token', record.getMessage())

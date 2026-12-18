@@ -171,8 +171,12 @@ LOGGING = {
     'formatters': {
         'simple': {'format': '[{asctime}] {levelname} {name}: {message}', 'style': '{'},
     },
+    'filters': {'redact_invites': {'()': 'chat.security.RedactInviteFilter'}},
     'handlers': {
-        'console': {'class': 'logging.StreamHandler', 'formatter': 'simple'},
+        'console': {
+            'class': 'logging.StreamHandler', 'formatter': 'simple',
+            'filters': ['redact_invites'],
+        },
     },
     'root': {'handlers': ['console'], 'level': LOG_LEVEL},
     'loggers': {
@@ -281,7 +285,12 @@ SENTRY_DSN = os.environ.get('SENTRY_DSN', '').strip()
 if SENTRY_DSN:
     try:
         import sentry_sdk
-        sentry_sdk.init(dsn=SENTRY_DSN, send_default_pii=False, traces_sample_rate=0)
+        from chat.security import scrub_error_event
+        sentry_sdk.init(
+            dsn=SENTRY_DSN, send_default_pii=False, traces_sample_rate=0,
+            include_local_variables=False, max_request_body_size='never',
+            max_breadcrumbs=0, before_send=scrub_error_event,
+        )
     except ImportError:
         pass  # DSN set but SDK not installed; run without error tracking
 

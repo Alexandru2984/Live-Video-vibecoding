@@ -10,6 +10,7 @@
     <section class="auth-form" aria-labelledby="auth-title">
         <h2 id="auth-title">Conectare</h2>
         <p class="auth-intro">Intră în cont și reia conversația.</p>
+                {% if rate_error %}<p role="alert" class="alert alert-danger">{{ rate_error }}</p>{% endif %}
                 {% if form.errors %}
                     <div class="alert alert-danger">
                         <ul class="mb-0">

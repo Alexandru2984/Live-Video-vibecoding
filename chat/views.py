@@ -63,13 +63,7 @@ def _serialize_message(m):
 
 def index(request):
     """Pagina principală cu lista camerelor de chat"""
-    rooms = ChatRoom.objects.all()
-    if request.user.is_authenticated:
-        rooms = rooms.filter(
-            Q(is_private=False) | Q(owner=request.user) | Q(members=request.user)
-        ).distinct()
-    else:
-        rooms = rooms.filter(is_private=False)
+    rooms = ChatRoom.objects.visible_to(request.user)
     room_list = list(
         rooms.select_related('owner', 'dm_user_low', 'dm_user_high')
         .annotate(
@@ -504,7 +498,7 @@ def start_dm(request, username):
 def user_profile_json(request, username):
     """Return public profile metadata and activity stats for a user."""
     User = get_user_model()
-    target = get_object_or_404(User, username=username)
+    target = get_object_or_404(User, username=username, is_active=True)
     profile = UserProfile.objects.filter(user=target).first()
     return JsonResponse({
         'username': target.username,
@@ -513,7 +507,7 @@ def user_profile_json(request, username):
         'status_emoji': profile.status_emoji if profile else '',
         'status_text': profile.status_text if profile else '',
         'avatar_color': profile.avatar_color if profile else '',
-        'message_count': Message.objects.filter(user=target).count(),
+        'message_count': Message.objects.filter(user=target, room__is_private=False).count(),
     })
 
 
@@ -608,7 +602,9 @@ def register(request):
     if request.method == 'POST':
         ip = _client_ip(request)
         cache_key = f'registration-rl:{ip}'
-        if cache.get(cache_key, 0) >= settings.REGISTRATION_RATE_LIMIT:
+        attempts = _bump_rate(f'registration-attempts:{ip}', 3600)
+        if (cache.get(cache_key, 0) >= settings.REGISTRATION_RATE_LIMIT
+                or attempts > max(settings.REGISTRATION_RATE_LIMIT * 4, 20)):
             rate_error = 'Prea multe înregistrări de la această adresă. Încearcă mai târziu.'
             form = RegistrationForm()
         else:
@@ -740,6 +736,8 @@ def service_worker(request):
 def ice_servers(request):
     """ICE servers for WebRTC. TURN credentials are short-lived HMAC tokens
     (coturn shared-secret mechanism) so we never ship a static password."""
+    if settings.WEBRTC_FORCE_RELAY and not (settings.TURN_URLS and settings.TURN_SHARED_SECRET):
+        return JsonResponse({'error': 'Relay indisponibil.'}, status=503)
     servers = []
     if settings.STUN_URLS:
         servers.append({'urls': settings.STUN_URLS})
@@ -780,10 +778,13 @@ class CustomLoginView(auth_views.LoginView):
             f'login-rl:user:{username}',
         ]
         if any(cache.get(k, 0) >= settings.LOGIN_RATE_LIMIT for k in self._rate_keys):
-            form = self.get_form()
-            form.add_error(None, 'Prea multe încercări eșuate. Așteaptă câteva minute.')
-            self._rate_keys = []  # the blocked attempt itself is not counted
-            return super().form_invalid(form)
+            kwargs = self.get_form_kwargs()
+            kwargs.pop('data', None)
+            kwargs.pop('files', None)
+            form = self.get_form_class()(**kwargs)
+            return self.render_to_response(self.get_context_data(
+                form=form, rate_error='Prea multe încercări eșuate. Așteaptă câteva minute.',
+            ))
         return super().post(request, *args, **kwargs)
 
     def form_invalid(self, form):
@@ -809,10 +810,13 @@ class CustomPasswordChangeView(auth_views.PasswordChangeView):
             f'pwchange-rl:ip:{_client_ip(request)}',
         ]
         if any(cache.get(k, 0) >= settings.LOGIN_RATE_LIMIT for k in self._rate_keys):
-            form = self.get_form()
-            form.add_error(None, 'Prea multe încercări eșuate. Așteaptă câteva minute.')
-            self._rate_keys = []
-            return super().form_invalid(form)
+            kwargs = self.get_form_kwargs()
+            kwargs.pop('data', None)
+            kwargs.pop('files', None)
+            form = self.get_form_class()(**kwargs)
+            return self.render_to_response(self.get_context_data(
+                form=form, rate_error='Prea multe încercări eșuate. Așteaptă câteva minute.',
+            ))
         return super().post(request, *args, **kwargs)
 
     def form_invalid(self, form):

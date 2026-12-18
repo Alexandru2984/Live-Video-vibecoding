@@ -1,3 +1,5 @@
+import logging
+import re
 from ipaddress import ip_address
 
 from django.conf import settings
@@ -59,3 +61,29 @@ def valid_text(value):
     except UnicodeEncodeError:
         return False
     return True
+
+
+_INVITE_PATH = re.compile(r'/join/[^/\s?]+')
+
+
+def redact_invite_path(text):
+    return _INVITE_PATH.sub('/join/[redacted]', text)
+
+
+class RedactInviteFilter(logging.Filter):
+    def filter(self, record):
+        message = record.getMessage()
+        redacted = redact_invite_path(message)
+        if message != redacted:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+
+def scrub_error_event(event, hint):
+    request = event.get('request', {})
+    if 'url' in request:
+        request['url'] = redact_invite_path(request['url'])
+    request.pop('query_string', None)
+    request.pop('data', None)
+    return event

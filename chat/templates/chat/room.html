@@ -1105,6 +1105,7 @@
             if (e.code === 4401) { setStatus('Neautentificat', 'text-bg-danger', 'bi-shield-lock'); return; }
             if (e.code === 4403) { setStatus('Acces interzis', 'text-bg-danger', 'bi-lock'); return; }
             if (e.code === 4404) { setStatus('Camera nu există', 'text-bg-danger', 'bi-x-octagon'); return; }
+            if (e.code === 4429) { setStatus('Prea multe conexiuni', 'text-bg-warning', 'bi-exclamation-triangle'); return; }
             if (stopped) return;
             setStatus('Reconectare…', 'text-bg-warning', 'bi-arrow-repeat');
             setTimeout(connect, reconnectDelay);
@@ -1578,11 +1579,10 @@
     const videoStatus = document.getElementById('videoStatus');
     const callCount = document.getElementById('callCount');
 
-    let iceConfig = { iceServers: [
-        { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-    ]};
+    let iceConfig = null;
     let localStream = null;
     let inCall = false;
+    let joiningCall = false;
     let myPeerId = null;
     let screenTrack = null;
     let wakeLock = null;
@@ -1601,14 +1601,12 @@
     }
 
     async function loadIceConfig() {
-        try {
-            const r = await fetch('/ice-servers/', { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-            if (r.ok) {
-                const j = await r.json();
-                if (j.iceServers && j.iceServers.length) iceConfig = { iceServers: j.iceServers };
-                if (j.iceTransportPolicy) iceConfig.iceTransportPolicy = j.iceTransportPolicy;
-            }
-        } catch (e) {}
+        const response = await fetch('/ice-servers/', { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        if (!response.ok) throw new Error('Serverele pentru apel nu sunt disponibile.');
+        const config = await response.json();
+        if (!Array.isArray(config.iceServers)) throw new Error('Configurația apelului este invalidă.');
+        iceConfig = { iceServers: config.iceServers };
+        if (config.iceTransportPolicy === 'relay') iceConfig.iceTransportPolicy = 'relay';
     }
 
     function signalTo(to, kind, payload) { send({ type: 'webrtc_signal', to: to, kind: kind, payload: payload }); }
@@ -1703,21 +1701,34 @@
     }
 
     async function joinCall(audioOnly) {
-        if (inCall) return;
-        await loadIceConfig();
+        if (inCall || joiningCall) return;
+        if (!socket || socket.readyState !== WebSocket.OPEN || !myPeerId) {
+            showError('Așteaptă reconectarea înainte de a porni apelul.');
+            return;
+        }
+        joiningCall = true;
+        const connection = socket;
         try {
-            localStream = await navigator.mediaDevices.getUserMedia({
-                video: !audioOnly,
-                audio: true,
-            });
-        } catch (e) { alert('Nu am putut accesa camera/microfonul: ' + e.message); return; }
-        localVideo.srcObject = localStream;
-        localTile.hidden = false;
-        inCall = true;
-        handRaised = false;
-        updateCallUI();
-        requestWakeLock();
-        send({ type: 'call_join' });
+            await loadIceConfig();
+            const stream = await navigator.mediaDevices.getUserMedia({video: !audioOnly, audio: true});
+            if (connection !== socket || socket.readyState !== WebSocket.OPEN) {
+                stream.getTracks().forEach(function (track) { track.stop(); });
+                showError('Conexiunea s-a întrerupt. Reîncearcă apelul.');
+                return;
+            }
+            localStream = stream;
+            localVideo.srcObject = localStream;
+            localTile.hidden = false;
+            inCall = true;
+            handRaised = false;
+            updateCallUI();
+            requestWakeLock();
+            send({ type: 'call_join' });
+        } catch (error) {
+            showError('Apelul nu a putut porni: ' + error.message);
+        } finally {
+            joiningCall = false;
+        }
     }
 
     function teardownCall() {
@@ -1754,6 +1765,10 @@
         try {
             stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
         } catch (e) { return; }
+        if (!inCall || !localStream) {
+            stream.getTracks().forEach(function (track) { track.stop(); });
+            return;
+        }
         screenTrack = stream.getVideoTracks()[0];
         screenTrack.addEventListener('ended', stopScreenShare);
         replaceOutgoingVideo(screenTrack);

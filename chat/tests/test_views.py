@@ -603,7 +603,7 @@ class IceServersViewTests(TestCase):
         self.assertEqual(data.get('iceTransportPolicy'), 'relay')
 
     @override_settings(WEBRTC_FORCE_RELAY=True)
-    def test_force_relay_ignored_without_turn(self):
+    def test_force_relay_fails_closed_without_turn(self):
         self.client.force_login(self.user)
-        data = self.client.get('/ice-servers/').json()
-        self.assertNotIn('iceTransportPolicy', data)
+        response = self.client.get('/ice-servers/')
+        self.assertEqual(response.status_code, 503)
