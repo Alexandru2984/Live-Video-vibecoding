@@ -322,7 +322,7 @@
     .call-panel > .card-header { padding: 10px 12px; }
     .call-panel:not(.call-active) > .card-body { display: none; }
     .call-panel:not(.call-active) #videoStatus { display: none; }
-    .chat-card .chat-log { height: clamp(210px, calc(100dvh - 355px), 56dvh); min-height: 210px; padding: 12px; }
+    .chat-card .chat-log { height: clamp(210px, calc(100dvh - 485px), 56dvh); min-height: 210px; padding: 12px; }
     .message .msg-actions { opacity: 1; }
     .msg-action-btn, .msg-del { min-width: 36px; min-height: 36px; }
 }
