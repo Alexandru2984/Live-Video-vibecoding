@@ -5,6 +5,7 @@ from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.test import TransactionTestCase, override_settings
 
 import chat.consumers
@@ -36,6 +37,7 @@ def peer_of(msgs):
 
 class ChatConsumerTests(TransactionTestCase):
     def setUp(self):
+        cache.clear()
         # Presence/call are module-level registries; isolate them between tests.
         chat.consumers._room_members.clear()
         chat.consumers._call_members.clear()
@@ -168,6 +170,54 @@ class ChatConsumerTests(TransactionTestCase):
             await comm.disconnect()
         async_to_sync(body)()
 
+    def test_message_rate_limit_is_shared_across_reconnections(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            await drain(a)
+            for i in range(RATE_LIMIT_COUNT):
+                await a.send_json_to({'message': f'm{i}'})
+            await drain(a, timeout=0.3)
+            await a.disconnect()
+            b, _, _ = await self._connect(self.ana)
+            await drain(b)
+            await b.send_json_to({'message': 'bypass'})
+            self.assertTrue(any(m.get('type') == 'error' for m in await drain(b)))
+            self.assertEqual(await sync_to_async(Message.objects.count)(), RATE_LIMIT_COUNT)
+            await b.disconnect()
+        async_to_sync(body)()
+
+    @override_settings(MAX_SOCKET_CONNECTIONS_PER_USER=1)
+    def test_socket_capacity_is_released_after_disconnect(self):
+        async def body():
+            a, connected, _ = await self._connect(self.ana)
+            self.assertTrue(connected)
+            b, connected, code = await self._connect(self.ana)
+            self.assertFalse(connected)
+            self.assertEqual(code, 4429)
+            await b.disconnect()
+            await a.disconnect()
+            c, connected, _ = await self._connect(self.ana)
+            self.assertTrue(connected)
+            await c.disconnect()
+        async_to_sync(body)()
+
+    def test_signaling_requires_both_peers_in_call(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            b, _, _ = await self._connect(self.john)
+            a_peer = peer_of(await drain(a))
+            b_peer = peer_of(await drain(b))
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
+            await a.send_json_to({'type': 'webrtc_signal', 'to': b_peer, 'kind': 'offer',
+                                  'payload': {'type': 'offer', 'sdp': 'x'}})
+            await b.send_json_to({'type': 'webrtc_signal', 'to': a_peer, 'kind': 'offer',
+                                  'payload': {'type': 'offer', 'sdp': 'x'}})
+            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in await drain(b)))
+            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in await drain(a)))
+            await a.disconnect(); await b.disconnect()
+        async_to_sync(body)()
+
     def test_typing_flood_is_throttled(self):
         async def body():
             a, _, _ = await self._connect(self.ana)
@@ -188,6 +238,9 @@ class ChatConsumerTests(TransactionTestCase):
             b, _, _ = await self._connect(self.john)
             await drain(a)
             b_peer = peer_of(await drain(b))
+            await a.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
             limit, _ = chat.consumers.RATE_LIMITS['signal']
             for _ in range(limit + 20):
                 await a.send_json_to({
@@ -211,6 +264,9 @@ class ChatConsumerTests(TransactionTestCase):
             # Signalling to one tab's peer id must not reach the other tab.
             b, _, _ = await self._connect(self.john)
             await drain(b)
+            await tab1.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(tab1); await drain(tab2); await drain(b)
             await b.send_json_to({
                 'type': 'webrtc_signal', 'to': p1, 'kind': 'offer',
                 'payload': {'type': 'offer', 'sdp': 'x'},
@@ -227,6 +283,9 @@ class ChatConsumerTests(TransactionTestCase):
             b, _, _ = await self._connect(self.john)
             a_peer = peer_of(await drain(a))
             b_peer = peer_of(await drain(b))
+            await a.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
             await a.send_json_to({
                 'type': 'webrtc_signal', 'to': b_peer, 'kind': 'offer',
                 'payload': {'type': 'offer', 'sdp': 'x'},
@@ -378,6 +437,9 @@ class ChatConsumerTests(TransactionTestCase):
             b, _, _ = await self._connect(self.john)
             a_peer = peer_of(await drain(a))
             b_peer = peer_of(await drain(b))
+            await a.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
             # Non-dict payload must be dropped.
             await a.send_json_to({
                 'type': 'webrtc_signal', 'to': b_peer, 'kind': 'offer',

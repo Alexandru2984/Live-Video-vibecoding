@@ -1,6 +1,7 @@
 from asgiref.sync import async_to_sync, sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TransactionTestCase, override_settings
 
 from chat import consumers
@@ -13,6 +14,7 @@ User = get_user_model()
 @override_settings(ALLOWED_HOSTS=['testserver'])
 class SocketAccessSecurityTests(TransactionTestCase):
     def setUp(self):
+        cache.clear()
         consumers._room_members.clear()
         consumers._call_members.clear()
         consumers._room_peers.clear()
@@ -139,6 +141,7 @@ class SocketAccessSecurityTests(TransactionTestCase):
 
 class SocketPayloadSecurityTests(TransactionTestCase):
     def setUp(self):
+        cache.clear()
         consumers._room_members.clear()
         consumers._call_members.clear()
         consumers._room_peers.clear()
@@ -157,6 +160,10 @@ class SocketPayloadSecurityTests(TransactionTestCase):
                 {'type': 'edit_message', 'id': 1, 'message': 5},
                 {'type': 'create_poll', 'question': {'x': 1}, 'options': ['a', 'b']},
                 {'type': 'set_topic', 'topic': ['invalid']},
+                {'message': '\ud800'}, {'message': '\x00'},
+                {'type': 'delete_message', 'id': 2**100},
+                {'type': 'edit_message', 'id': True, 'message': 'invalid'},
+                {'type': 'vote_poll', 'poll_id': 2**100, 'option_id': 2**100},
             ]:
                 await comm.send_json_to(payload)
             await comm.send_to(text_data='{"type":' + '[' * 1100 + '0' + ']' * 1100 + '}')

@@ -35,3 +35,27 @@ def bump_rate(key, window):
     except ValueError:
         cache.add(key, 1, window)
         return 1
+
+
+MAX_DATABASE_ID = 2 ** 63 - 1
+
+
+def valid_id(value):
+    return type(value) is int and 0 < value <= MAX_DATABASE_ID
+
+
+def parse_id(value):
+    if not value or len(value) > 19 or not value.isascii() or not value.isdecimal():
+        return None
+    number = int(value)
+    return number if valid_id(number) else None
+
+
+def valid_text(value):
+    if not isinstance(value, str) or '\x00' in value:
+        return False
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True

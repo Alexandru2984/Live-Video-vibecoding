@@ -10,11 +10,13 @@ from importlib import import_module
 from channels.auth import get_user
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from .groups import room_group_name
+from .security import bump_rate, valid_id, valid_text
 from .models import (
     ALLOWED_REACTIONS,
     ChatRoom,
@@ -95,26 +97,38 @@ def _presence_list(room):
 # the presence roster above.
 PEER_ID_RE = re.compile(r'^[0-9a-f]{16}$')
 _call_members = defaultdict(set)
-_room_peers = defaultdict(set)
+_room_peers = defaultdict(dict)
 
 
-def _peer_register(room, peer_id):
+def _peer_register(room, peer_id, user_id):
+    """Reserve capacity before opening a socket or broadcasting presence."""
     with _presence_lock:
-        _room_peers[room].add(peer_id)
+        total = sum(len(peers) for peers in _room_peers.values())
+        own = sum(
+            list(peers.values()).count(user_id) for peers in _room_peers.values()
+        )
+        if (
+            total >= settings.MAX_SOCKET_CONNECTIONS
+            or own >= settings.MAX_SOCKET_CONNECTIONS_PER_USER
+            or len(_room_peers.get(room, ())) >= settings.MAX_ROOM_CONNECTIONS
+        ):
+            return False
+        _room_peers[room][peer_id] = user_id
+        return True
 
 
 def _peer_unregister(room, peer_id):
     with _presence_lock:
         peers = _room_peers.get(room)
         if peers:
-            peers.discard(peer_id)
+            peers.pop(peer_id, None)
             if not peers:
                 _room_peers.pop(room, None)
 
 
-def _peer_in_room(room, peer_id):
+def _peer_in_call(room, peer_id):
     with _presence_lock:
-        return peer_id in _room_peers.get(room, ())
+        return peer_id in _call_members.get(room, ())
 
 
 def _peer_group(room_group_name, peer_id):
@@ -215,6 +229,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.close(code=4401)  # 4401 = unauthorized (app-defined)
             return
 
+        if await self.account_rate_limited('connect', 30, 60):
+            await self.close(code=4429)
+            return
+
         # 2) The room must exist; we do not auto-create rooms from a socket.
         #    Private rooms additionally require membership.
         access = await self.room_access()
@@ -231,10 +249,18 @@ class ChatConsumer(AsyncWebsocketConsumer):
         self.peer_id = secrets.token_hex(8)
         self.in_call = False
         self.peer_group_name = _peer_group(self.room_group_name, self.peer_id)
-        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
-        await self.channel_layer.group_add(self.peer_group_name, self.channel_name)
-        _peer_register(self.room_group_name, self.peer_id)
-        await self.accept()
+        if not _peer_register(self.room_group_name, self.peer_id, self.user.pk):
+            await self.close(code=4429)
+            return
+        try:
+            await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+            await self.channel_layer.group_add(self.peer_group_name, self.channel_name)
+            await self.accept()
+        except BaseException:
+            _peer_unregister(self.room_group_name, self.peer_id)
+            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+            await self.channel_layer.group_discard(self.peer_group_name, self.channel_name)
+            raise
         self.joined = True
         logger.debug('User %s connected to room %s', self.user.username, self.room_name)
 
@@ -293,9 +319,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if not self.user or not self.user.is_authenticated:
             return  # accepted sockets are always authenticated, but be safe
 
-        if text_data is None or len(text_data) > MAX_SIGNAL_BYTES:
+        if text_data is None or len(text_data.encode('utf-8')) > MAX_SIGNAL_BYTES:
             return
-        if self.is_rate_limited('frame'):
+        if await self.is_rate_limited('frame'):
             return
 
         try:
@@ -309,7 +335,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if not isinstance(message_type, str):
             return
         # Validate before dispatch: JSON arrays/objects must never reach string methods.
-        if any(key in data and not isinstance(data[key], str)
+        if any(key in data and not valid_text(data[key])
                for key in ('message', 'question', 'topic')):
             return
         if not await self.ensure_authorized():
@@ -343,12 +369,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if len(message) > MAX_MESSAGE_LENGTH:
             await self.send_error(f'Mesajul depășește {MAX_MESSAGE_LENGTH} de caractere.')
             return
-        if self.is_rate_limited():
+        if await self.is_rate_limited():
             await self.send_error('Trimiți mesaje prea repede. Așteaptă o secundă.')
             return
 
         raw_reply = data.get('reply_to')
-        reply_to_id = raw_reply if isinstance(raw_reply, int) and raw_reply > 0 else None
+        reply_to_id = raw_reply if valid_id(raw_reply) else None
         saved, reply_data = await self.save_message(message, reply_to_id)
         if saved is None:
             return  # room vanished or access revoked mid-session
@@ -374,13 +400,33 @@ class ChatConsumer(AsyncWebsocketConsumer):
         to = data.get('to')
         kind = data.get('kind')
         payload = data.get('payload')
-        if not isinstance(to, str) or not PEER_ID_RE.match(to) or to == self.peer_id:
+        if not isinstance(to, str) or not PEER_ID_RE.fullmatch(to) or to == self.peer_id:
             return
-        if not _peer_in_room(self.room_group_name, to):
+        if not self.in_call or not _peer_in_call(self.room_group_name, to):
             return
-        if kind not in ('offer', 'answer', 'candidate') or not isinstance(payload, dict):
+        if not isinstance(payload, dict):
             return
-        if self.is_rate_limited('signal'):
+        if kind in ('offer', 'answer'):
+            if payload.get('type') != kind or not valid_text(payload.get('sdp')):
+                return
+            payload = {'type': kind, 'sdp': payload['sdp']}
+        elif kind == 'candidate':
+            if not valid_text(payload.get('candidate')):
+                return
+            payload = {key: payload[key] for key in (
+                'candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment',
+            ) if key in payload}
+            if any(
+                payload.get(key) is not None and not valid_text(payload[key])
+                for key in ('sdpMid', 'usernameFragment')
+            ):
+                return
+            index = payload.get('sdpMLineIndex')
+            if index is not None and (type(index) is not int or not 0 <= index <= 65535):
+                return
+        else:
+            return
+        if await self.is_rate_limited('signal'):
             return  # drop silently; errors here would only add traffic
         await self.send_to_peer(to, {
             'type': 'webrtc_signal',
@@ -393,7 +439,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def handle_call_join(self, data):
         # Announce to the room that we joined the video call. Members already in
         # the call answer with `call_present` so we know whom to offer to.
-        if self.is_rate_limited('call') or self.in_call:
+        if await self.is_rate_limited('call') or self.in_call:
             return
         joined, count = _call_add(
             self.room_group_name, self.peer_id, settings.MAX_CALL_PARTICIPANTS,
@@ -415,7 +461,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def handle_call_leave(self, data):
-        if self.is_rate_limited('call') or not self.in_call:
+        if await self.is_rate_limited('call') or not self.in_call:
             return
         self.in_call = False
         _, count = _call_remove(self.room_group_name, self.peer_id)
@@ -427,14 +473,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_call_present(self, data):
         # Targeted reply to a joiner: "I'm already in the call".
-        if self.is_rate_limited('call') or not self.in_call:
+        if await self.is_rate_limited('call') or not self.in_call:
             return
         to = data.get('to')
         if (
             isinstance(to, str)
-            and PEER_ID_RE.match(to)
+            and PEER_ID_RE.fullmatch(to)
             and to != self.peer_id
-            and _peer_in_room(self.room_group_name, to)
+            and _peer_in_call(self.room_group_name, to)
         ):
             await self.send_to_peer(to, {
                 'type': 'call_present',
@@ -444,7 +490,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_call_hand(self, data):
         """Broadcast hand-raise state while participating in a call."""
-        if self.is_rate_limited('call') or not self.in_call:
+        if await self.is_rate_limited('call') or not self.in_call:
             return
         await self.channel_layer.group_send(
             self.room_group_name,
@@ -458,10 +504,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_delete_message(self, data):
         """Delete one of your own messages (hard delete) and tell the room."""
-        if self.is_rate_limited('delete'):
+        if await self.is_rate_limited('delete'):
             return
         message_id = data.get('id')
-        if not isinstance(message_id, int) or message_id <= 0:
+        if not valid_id(message_id):
             return
         if await self.delete_own_message(message_id):
             await self.channel_layer.group_send(
@@ -471,11 +517,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_edit_message(self, data):
         """Edit one of your own messages and broadcast the updated content."""
-        if self.is_rate_limited('edit'):
+        if await self.is_rate_limited('edit'):
             return
         message_id = data.get('id')
         new_content = (data.get('message') or '').strip()
-        if not isinstance(message_id, int) or message_id <= 0 or not new_content:
+        if not valid_id(message_id) or not new_content:
             return
         if len(new_content) > MAX_MESSAGE_LENGTH:
             await self.send_error(f'Mesajul depășește {MAX_MESSAGE_LENGTH} de caractere.')
@@ -494,11 +540,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_react_message(self, data):
         """Toggle an emoji reaction on a message in the current room."""
-        if self.is_rate_limited('react'):
+        if await self.is_rate_limited('react'):
             return
         message_id = data.get('id')
         emoji = data.get('emoji')
-        if not isinstance(message_id, int) or message_id <= 0:
+        if not valid_id(message_id):
             return
         if not isinstance(emoji, str) or emoji not in ALLOWED_REACTIONS:
             return
@@ -515,10 +561,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_pin_message(self, data):
         """Room owner (or staff): toggle pinned status of a message."""
-        if self.is_rate_limited('pin'):
+        if await self.is_rate_limited('pin'):
             return
         message_id = data.get('id')
-        if not isinstance(message_id, int) or message_id <= 0:
+        if not valid_id(message_id):
             return
         result = await self.toggle_pin_message(message_id)
         if result is not None:
@@ -529,16 +575,18 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_create_poll(self, data):
         """Create an interactive live poll in the room."""
-        if self.is_rate_limited('poll'):
+        if await self.is_rate_limited('poll'):
             return
         question = (data.get('question') or '').strip()
         raw_options = data.get('options')
         if not question or len(question) > 250 or not isinstance(raw_options, list):
             return
+        if not 2 <= len(raw_options) <= 6:
+            return
         cleaned = []
         seen = set()
         for opt in raw_options:
-            if not isinstance(opt, str):
+            if not valid_text(opt):
                 continue
             t = opt.strip()[:120]
             if t and t.lower() not in seen:
@@ -556,11 +604,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_vote_poll(self, data):
         """Cast or switch your vote on an active poll in the room."""
-        if self.is_rate_limited('poll'):
+        if await self.is_rate_limited('poll'):
             return
         poll_id = data.get('poll_id')
         option_id = data.get('option_id')
-        if not isinstance(poll_id, int) or not isinstance(option_id, int):
+        if not valid_id(poll_id) or not valid_id(option_id):
             return
         poll_data = await self.vote_poll_db(poll_id, option_id)
         if poll_data is not None:
@@ -571,10 +619,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_close_poll(self, data):
         """Close an active poll (poll creator, room owner, or staff)."""
-        if self.is_rate_limited('poll'):
+        if await self.is_rate_limited('poll'):
             return
         poll_id = data.get('poll_id')
-        if not isinstance(poll_id, int):
+        if not valid_id(poll_id):
             return
         poll_data = await self.close_poll_db(poll_id)
         if poll_data is not None:
@@ -585,7 +633,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def handle_set_topic(self, data):
         """Room owner (or staff): update the room's live topic banner."""
-        if self.is_rate_limited('topic'):
+        if await self.is_rate_limited('topic'):
             return
         topic = (data.get('topic') or '').strip()[:250]
         updated = await self.set_room_topic_db(topic)
@@ -600,7 +648,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             )
 
     async def handle_typing(self, data):
-        if self.is_rate_limited('typing'):
+        if await self.is_rate_limited('typing'):
             return
         await self.channel_layer.group_send(
             self.room_group_name,
@@ -711,7 +759,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
         }))
 
     async def webrtc_signal(self, event):
-        # Targeted (sent to the recipient's peer group only).
+        # A queued signal must not survive either peer leaving the call.
+        if not self.in_call or not _peer_in_call(self.room_group_name, event['from_peer']):
+            return
         await self.send(text_data=json.dumps({
             'type': 'webrtc_signal',
             'from_user': event['from_user'],
@@ -735,7 +785,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             }))
 
     async def call_present(self, event):
-        # Targeted; the recipient is always a different peer, no self-check.
+        if not self.in_call or not _peer_in_call(self.room_group_name, event['peer']):
+            return
         await self.send(text_data=json.dumps({
             'type': 'call_present', 'username': event['username'],
             'peer': event['peer'],
@@ -772,7 +823,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def send_error(self, message):
         await self.send(text_data=json.dumps({'type': 'error', 'error': message}))
 
-    def is_rate_limited(self, bucket='chat'):
+    async def account_rate_limited(self, bucket, limit, window):
+        key = f'ws-rl:{self.user.pk}:{bucket}'
+        return await sync_to_async(bump_rate)(key, int(window)) > limit
+
+    async def is_rate_limited(self, bucket='chat'):
         limit, window = RATE_LIMITS[bucket]
         times = self._buckets.setdefault(bucket, deque())
         now = time.monotonic()
@@ -782,7 +837,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if len(times) >= limit:
             return True
         times.append(now)
-        return False
+        return await self.account_rate_limited(bucket, limit, window)
 
     @database_sync_to_async
     def room_access(self):

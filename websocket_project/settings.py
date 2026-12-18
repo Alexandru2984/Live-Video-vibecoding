@@ -246,6 +246,11 @@ TURN_CREDENTIAL_TTL = int(os.environ.get('TURN_CREDENTIAL_TTL', '86400'))
 # so quality collapses quickly. Cap the call size (server-enforced).
 MAX_CALL_PARTICIPANTS = int(os.environ.get('MAX_CALL_PARTICIPANTS', '6'))
 
+# Bound presence broadcasts and resource use on the single Daphne process.
+MAX_SOCKET_CONNECTIONS = int(os.environ.get('MAX_SOCKET_CONNECTIONS', '500'))
+MAX_SOCKET_CONNECTIONS_PER_USER = int(os.environ.get('MAX_SOCKET_CONNECTIONS_PER_USER', '8'))
+MAX_ROOM_CONNECTIONS = int(os.environ.get('MAX_ROOM_CONNECTIONS', '100'))
+
 # Privacy option: force all media through the TURN relay so call participants
 # never learn each other's IP addresses (P2P leaks them by design). Costs
 # bandwidth on the TURN server; only honoured when TURN is configured.

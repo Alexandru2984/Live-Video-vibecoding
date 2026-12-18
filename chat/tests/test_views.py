@@ -171,6 +171,12 @@ class RoomMessagesViewTests(TestCase):
         self.assertEqual(len(rest['messages']), 2)
         self.assertFalse(rest['has_more'])
 
+    def test_invalid_cursors_return_bad_request(self):
+        self.client.force_login(self.user)
+        for cursor in ('²', '9' * 50, str(2**63), '-1', '0'):
+            with self.subTest(cursor=cursor):
+                self.assertEqual(self.client.get('/room/general/messages/', {'before': cursor}).status_code, 400)
+
     def test_messages_include_iso_timestamp(self):
         self.client.force_login(self.user)
         data = self.client.get('/room/general/messages/').json()

@@ -29,7 +29,7 @@ from .consumers import _presence_list
 from .forms import RegistrationForm
 from .groups import room_group_name
 from .models import ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, UserProfile
-from .security import bump_rate as _bump_rate, client_ip as _client_ip
+from .security import bump_rate as _bump_rate, client_ip as _client_ip, parse_id
 
 # How many messages a history page returns.
 HISTORY_PAGE_SIZE = 30
@@ -153,15 +153,17 @@ def room_messages(request, room_name):
         .prefetch_related('reactions__user')
     )
 
-    after = request.GET.get('after')
-    before = request.GET.get('before')
-    if after and after.isdigit():
-        page = list(qs.filter(id__gt=int(after)).order_by('id')[:HISTORY_PAGE_SIZE])
+    after = parse_id(request.GET.get('after'))
+    before = parse_id(request.GET.get('before'))
+    if ('after' in request.GET and after is None) or ('before' in request.GET and before is None):
+        return JsonResponse({'error': 'invalid cursor'}, status=400)
+    if after is not None:
+        page = list(qs.filter(id__gt=after).order_by('id')[:HISTORY_PAGE_SIZE])
         has_more = len(page) == HISTORY_PAGE_SIZE
     else:
         newest_first = qs.order_by('-id')
-        if before and before.isdigit():
-            newest_first = newest_first.filter(id__lt=int(before))
+        if before is not None:
+            newest_first = newest_first.filter(id__lt=before)
         page = list(newest_first[:HISTORY_PAGE_SIZE])
         has_more = len(page) == HISTORY_PAGE_SIZE
         page.reverse()
