@@ -13,6 +13,7 @@ from django.conf import settings
 from django.contrib import messages as flash
 from django.contrib.auth import get_user_model, login, logout, views as auth_views
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import redirect_to_login
 from django.contrib.staticfiles import finders
 from django.core import signing
 from django.core.cache import cache
@@ -25,6 +26,7 @@ from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidd
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 
 from .consumers import _presence_list
@@ -154,9 +156,14 @@ def room_read(request, room_name):
     return JsonResponse({'success': True})
 
 
-@login_required
+@require_http_methods(['GET', 'HEAD'])
 def room(request, room_name):
-    """Pagina unei camere de chat specifice"""
+    """Public preview for visitors; authenticated room content for participants."""
+    if not request.user.is_authenticated:
+        public_room = ChatRoom.objects.filter(name=room_name, is_private=False).first()
+        if public_room is None:
+            return redirect_to_login(request.get_full_path())
+        return render(request, 'chat/room_preview.html', {'chat_room': public_room})
     chat_room = get_object_or_404(
         ChatRoom.objects.select_related('dm_user_low', 'dm_user_high'), name=room_name,
     )
@@ -402,7 +409,7 @@ def room_invite(request, room_name):
         {'room_id': chat_room.pk, 'v': chat_room.invite_version},
         salt=INVITE_SALT,
     )
-    link = request.build_absolute_uri(reverse('chat:room_join', args=[token]))
+    link = public_url(request, reverse('chat:room_join', args=[token]))
     return JsonResponse({'success': True, 'invite_url': link})
 
 
@@ -791,6 +798,11 @@ def register(request):
     if request.user.is_authenticated:
         return redirect('chat:index')
 
+    next_url = request.POST.get('next', request.GET.get('next', ''))
+    if not url_has_allowed_host_and_scheme(
+        next_url, {request.get_host()}, require_https=request.is_secure(),
+    ):
+        next_url = ''
     rate_error = None
     if request.method == 'POST':
         ip = _client_ip(request)
@@ -807,13 +819,14 @@ def register(request):
                 # Count only successful registrations against the limit.
                 _bump_rate(cache_key, 3600)
                 login(request, user)
-                return redirect('chat:index')
+                return redirect(next_url or 'chat:index')
     else:
         form = RegistrationForm()
 
     return render(request, 'registration/register.html', {
         'form': form,
         'rate_error': rate_error,
+        'next': next_url,
     })
 
 
@@ -822,91 +835,75 @@ def healthz(request):
     try:
         with connections['default'].cursor() as cursor:
             cursor.execute('SELECT 1')
+        cache.get('healthz-probe')
     except Exception:
-        return JsonResponse({'status': 'error'}, status=503)
-    return JsonResponse({'status': 'ok'})
+        return JsonResponse({'status': 'error'}, status=503, headers={'Cache-Control': 'no-store'})
+    return JsonResponse({'status': 'ok'}, headers={'Cache-Control': 'no-store'})
+
+
+def public_url(request, path):
+    return (settings.PUBLIC_ORIGIN + path if settings.PUBLIC_ORIGIN
+            else request.build_absolute_uri(path))
+
+
+def help_page(request):
+    return render(request, 'chat/help.html')
+
+
+def privacy_page(request):
+    return render(request, 'chat/privacy.html')
 
 
 def robots_txt(request):
-    """Search engine directives; disallows private/API/account endpoints."""
-    sitemap_url = request.build_absolute_uri(reverse('chat:sitemap_xml'))
-    lines = [
-        'User-agent: *',
-        'Allow: /',
-        'Disallow: /admin/',
-        'Disallow: /account/',
-        'Disallow: /create/',
-        'Disallow: /join/',
-        'Disallow: /ice-servers/',
-        'Disallow: /room/*/messages/',
-        'Disallow: /room/*/search/',
-        'Disallow: /room/*/invite/',
-        'Disallow: /room/*/kick/',
-        'Disallow: /room/*/update/',
-        'Disallow: /room/*/delete/',
-        '',
-        f'Sitemap: {sitemap_url}',
+    """Advertise public discovery without sending crawlers into application APIs."""
+    sitemap_url = public_url(request, reverse('chat:sitemap_xml'))
+    paths = [
+        '/admin/', '/account/', '/create/', '/join/', '/dm/', '/users/', '/ice-servers/',
+        '/room/*/messages/', '/room/*/search/', '/room/*/invite/', '/room/*/kick/',
+        '/room/*/update/', '/room/*/delete/', '/room/*/export/', '/room/*/read/',
+        '/room/*/favorite/', '/room/*/leave/',
     ]
+    lines = ['User-agent: *', 'Allow: /', *(f'Disallow: {path}' for path in paths),
+             '', f'Sitemap: {sitemap_url}']
     return HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
 
 
 def sitemap_xml(request):
-    """Dynamic XML sitemap exposing public pages and public chat rooms only."""
-    urls = [
-        {
-            'loc': request.build_absolute_uri(reverse('chat:index')),
-            'changefreq': 'hourly',
-            'priority': '1.0',
-        },
-        {
-            'loc': request.build_absolute_uri(reverse('chat:login')),
-            'changefreq': 'monthly',
-            'priority': '0.5',
-        },
-    ]
-    if settings.ALLOW_REGISTRATION:
-        urls.append({
-            'loc': request.build_absolute_uri(reverse('chat:register')),
-            'changefreq': 'monthly',
-            'priority': '0.6',
-        })
-
-    public_rooms = (
-        ChatRoom.objects.filter(is_private=False)
-        .annotate(last_activity=Max('messages__timestamp'))
-        .order_by('-created_at')
-    )
-    for r in public_rooms:
-        lastmod_dt = r.last_activity or r.created_at
-        urls.append({
-            'loc': request.build_absolute_uri(reverse('chat:room', args=[r.name])),
-            'lastmod': timezone.localtime(lastmod_dt).strftime('%Y-%m-%d'),
-            'changefreq': 'daily',
-            'priority': '0.8',
-        })
-
-    xml_parts = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-    ]
-    for u in urls:
-        xml_parts.append('  <url>')
-        xml_parts.append(f'    <loc>{xml_escape(u["loc"])}</loc>')
-        if 'lastmod' in u:
-            xml_parts.append(f'    <lastmod>{xml_escape(u["lastmod"])}</lastmod>')
-        xml_parts.append(f'    <changefreq>{u["changefreq"]}</changefreq>')
-        xml_parts.append(f'    <priority>{u["priority"]}</priority>')
-        xml_parts.append('  </url>')
-    xml_parts.append('</urlset>')
-    return HttpResponse('\n'.join(xml_parts) + '\n', content_type='application/xml; charset=utf-8')
+    """Index only crawlable public content, splitting large directories into pages."""
+    rooms = ChatRoom.objects.filter(is_private=False).order_by('pk').values_list('name', flat=True)
+    paginator = Paginator(rooms, 10000)
+    sitemap_path = reverse('chat:sitemap_xml')
+    raw_page = request.GET.get('page')
+    if raw_page is None and paginator.num_pages > 1:
+        parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+                 '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+        for number in paginator.page_range:
+            location = xml_escape(public_url(request, f'{sitemap_path}?page={number}'))
+            parts.append(f'<sitemap><loc>{location}</loc></sitemap>')
+        parts.append('</sitemapindex>')
+    else:
+        page = paginator.get_page(raw_page or 1)
+        if raw_page and str(page.number) != raw_page:
+            raise Http404
+        urls = []
+        if page.number == 1:
+            urls.extend(reverse(name) for name in ('chat:index', 'chat:help', 'chat:privacy'))
+        urls.extend(reverse('chat:room', args=[name]) for name in page.object_list)
+        parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+        parts.extend(
+            f'<url><loc>{xml_escape(public_url(request, url))}</loc></url>' for url in urls
+        )
+        parts.append('</urlset>')
+    return HttpResponse('\n'.join(parts) + '\n', content_type='application/xml; charset=utf-8')
 
 
 def security_txt(request):
     """RFC 9116 security.txt discovery endpoint."""
-    canonical = request.build_absolute_uri(reverse('chat:security_txt'))
+    canonical = public_url(request, reverse('chat:security_txt'))
     lines = [
         'Contact: mailto:security@micutu.com',
-        'Expires: 2027-12-31T23:59:59.000Z',
+        'Expires: 2027-06-30T23:59:59.000Z',
         'Preferred-Languages: ro, en',
         f'Canonical: {canonical}',
     ]

@@ -5,6 +5,8 @@ app_name = 'chat'
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('help/', views.help_page, name='help'),
+    path('privacy/', views.privacy_page, name='privacy'),
     path('robots.txt', views.robots_txt, name='robots_txt'),
     path('sitemap.xml', views.sitemap_xml, name='sitemap_xml'),
     path('.well-known/security.txt', views.security_txt, name='security_txt'),

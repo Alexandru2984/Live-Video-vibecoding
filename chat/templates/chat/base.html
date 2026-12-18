@@ -7,30 +7,29 @@
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#2855d9">
     <meta name="description" content="{% block meta_description %}micutu chat — conversații, camere pentru prieteni și apeluri video. Un loc în care să mai stăm de vorbă.{% endblock %}">
-    <meta name="keywords" content="{% block meta_keywords %}chat live, video chat, webrtc, camere chat, comunicare in timp real, micutu chat{% endblock %}">
-    <meta name="author" content="micutu">
-    <meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
+    <meta name="robots" content="{% if seo_indexable %}index, follow{% else %}noindex, nofollow{% endif %}">
     <title>{% block title %}Chat{% endblock %} · micutu</title>
-    {% if request %}
-    <link rel="canonical" href="{% block canonical_url %}{{ request.scheme }}://{{ request.get_host }}{{ request.path }}{% endblock %}">
+    {% if seo_indexable %}
+    <link rel="canonical" href="{{ canonical_url }}">
     <meta property="og:site_name" content="micutu chat">
     <meta property="og:locale" content="ro_RO">
     <meta property="og:type" content="{% block og_type %}website{% endblock %}">
     <meta property="og:title" content="{% block og_title %}micutu chat — Chat & Apeluri Video în Timp Real{% endblock %}">
     <meta property="og:description" content="{% block og_description %}Platformă modernă de chat în timp real și apeluri video de grup WebRTC, cu camere publice și private, reacții și mesaje instant.{% endblock %}">
-    <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}">
-    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'icon-512.png' %}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    <meta property="og:image" content="{{ site_origin }}{% static 'icon-512.png' %}">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="{% block twitter_title %}micutu chat — Chat & Apeluri Video în Timp Real{% endblock %}">
     <meta name="twitter:description" content="{% block twitter_description %}Conversații în timp real, reacții, mențiuni și apeluri video de grup WebRTC.{% endblock %}">
-    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'icon-512.png' %}">
-    {% endif %}
+    <meta name="twitter:image" content="{{ site_origin }}{% static 'icon-512.png' %}">
     {% block seo_head %}
     <script type="application/ld+json" nonce="{{ csp_nonce }}">
     {
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "micutu chat",
+        "url": "{{ site_origin|escapejs }}/",
+        "browserRequirements": "Requires JavaScript and a modern browser for live chat and video",
         "applicationCategory": "CommunicationApplication",
         "operatingSystem": "All",
         "inLanguage": "ro-RO",
@@ -38,6 +37,7 @@
     }
     </script>
     {% endblock %}
+    {% endif %}
     <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
     <link rel="icon" type="image/svg+xml" href="{% static 'brand.svg' %}">
     <link rel="apple-touch-icon" href="{% static 'icon-192.png' %}">
@@ -93,7 +93,7 @@
                     </div>
                 {% else %}
                     <a class="btn btn-outline-secondary btn-sm" href="{% url 'chat:login' %}">Conectare</a>
-                    <a class="btn btn-brand btn-sm" href="{% url 'chat:register' %}">Cont nou</a>
+                    {% if registration_open %}<a class="btn btn-brand btn-sm" href="{% url 'chat:register' %}">Cont nou</a>{% endif %}
                 {% endif %}
             </div>
         </div>
@@ -113,7 +113,7 @@
 
     <footer class="container app-footer">
         <span>micutu. Mai aproape, chiar și de departe.</span>
-        <a href="{% url 'chat:index' %}">Înapoi la camere</a>
+        <nav class="footer-links" aria-label="Informații"><a href="{% url 'chat:index' %}">Camere</a><a href="{% url 'chat:help' %}">Ajutor</a><a href="{% url 'chat:privacy' %}">Confidențialitate</a></nav>
     </footer>
     <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
     <script nonce="{{ csp_nonce }}">

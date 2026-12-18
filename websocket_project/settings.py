@@ -14,6 +14,7 @@ import os
 import sys
 from pathlib import Path
 from ipaddress import ip_network
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -54,6 +55,17 @@ CSRF_TRUSTED_ORIGINS = _env_list(
     'DJANGO_CSRF_TRUSTED_ORIGINS',
     'https://video.micutu.com',
 )
+
+# Search engines and shared links should use one stable, configured origin.
+PUBLIC_ORIGIN = os.environ.get(
+    'DJANGO_PUBLIC_ORIGIN', '' if DEBUG else 'https://video.micutu.com',
+).rstrip('/')
+if PUBLIC_ORIGIN:
+    origin = urlsplit(PUBLIC_ORIGIN)
+    if (origin.scheme not in ('https', 'http') or not origin.hostname or origin.username
+            or origin.path or origin.query or origin.fragment
+            or (not DEBUG and origin.scheme != 'https')):
+        raise ImproperlyConfigured('DJANGO_PUBLIC_ORIGIN must be an absolute HTTPS origin.')
 
 # We sit behind nginx/Cloudflare which terminate TLS, so trust the proxy header.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
@@ -123,6 +135,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'chat.middleware.csp_nonce',
+                'chat.context.site_metadata',
             ],
         },
     },
@@ -222,6 +235,13 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+# The production proxy caches static files for 30 days. Version asset URLs so
+# a new template never loads an old JavaScript or stylesheet after deployment.
+if not DEBUG and 'test' not in sys.argv:
+    STORAGES = {
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.ManifestStaticFilesStorage'},
+    }
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field

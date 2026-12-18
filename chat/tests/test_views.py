@@ -482,7 +482,7 @@ class SeoAndDiscoveryTests(TestCase):
         body = resp.content.decode()
         self.assertIn('Disallow: /admin/', body)
         self.assertIn('Disallow: /join/', body)
-        self.assertIn('Sitemap: http://testserver/sitemap.xml', body)
+        self.assertIn('Sitemap: https://video.micutu.com/sitemap.xml', body)
 
     def test_sitemap_xml_lists_only_public_rooms(self):
         resp = self.client.get('/sitemap.xml')
@@ -510,9 +510,34 @@ class SeoAndDiscoveryTests(TestCase):
         priv_html = self.client.get('/room/hidden_vault/').content.decode()
         self.assertIn('content="noindex, nofollow"', priv_html)
         pub_html = self.client.get('/room/public_arena/').content.decode()
-        self.assertIn('content="index, follow"', pub_html)
+        self.assertIn('content="noindex, nofollow"', pub_html)
         pw_html = self.client.get('/account/password/').content.decode()
         self.assertIn('content="noindex, nofollow"', pw_html)
+
+    def test_public_preview_is_crawlable_and_excludes_history(self):
+        Message.objects.create(room=self.pub, user=self.owner, content='private transcript marker')
+        response = self.client.get('/room/public_arena/')
+        self.assertContains(response, 'Camera publica SEO')
+        self.assertContains(response, 'content="index, follow"')
+        self.assertNotContains(response, 'private transcript marker')
+        self.assertNotContains(response, 'chat-log')
+        self.assertContains(response, 'https://video.micutu.com/room/public_arena/')
+        self.assertEqual(self.client.get('/room/hidden_vault/').status_code, 302)
+
+    def test_sitemap_excludes_authentication_and_private_content(self):
+        sitemap = self.client.get('/sitemap.xml').content.decode()
+        self.assertIn('/help/', sitemap)
+        self.assertIn('/privacy/', sitemap)
+        self.assertNotIn('/login/', sitemap)
+        self.assertNotIn('/register/', sitemap)
+        self.assertNotIn('hidden_vault', sitemap)
+
+    def test_filtered_directory_and_authenticated_content_have_noindex(self):
+        self.assertEqual(self.client.get('/?q=arena')['X-Robots-Tag'], 'noindex, nofollow')
+        self.client.force_login(self.owner)
+        private = self.client.get('/room/hidden_vault/')
+        self.assertNotContains(private, 'rel="canonical"')
+        self.assertEqual(private['X-Robots-Tag'], 'noindex, nofollow')
 
 
 class ProfileDmAndExportViewTests(TestCase):

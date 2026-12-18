@@ -1,0 +1,15 @@
+{% extends 'chat/base.html' %}
+{% block title %}Cum funcționează chatul live și apelurile video{% endblock %}
+{% block meta_description %}Află cum creezi o cameră de chat, inviți prieteni și pornești un apel video sau vocal direct din browser cu micutu.{% endblock %}
+{% block og_title %}Cum folosești micutu chat{% endblock %}
+{% block seo_head %}{% endblock %}
+{% block content %}
+<article class="information-page">
+    <h1>Cum folosești micutu chat</h1><p class="lead">Conversații scrise, apeluri video de grup și camere private, direct din browser.</p>
+    <section><h2>Intră într-o cameră</h2><p>Deschide directorul de camere publice și conectează-te. Poți răspunde la mesaje, reacționa cu emoji și salva mesajele importante. Camerele private au nevoie de o invitație.</p><a href="{% url 'chat:index' %}">Explorează camerele</a></section>
+    <section><h2>Creează o cameră privată</h2><p>După conectare, alege un nume în secțiunea Cameră nouă și activează opțiunea Doar cu invitație. Din cameră poți copia linkul de invitație, revoca linkurile vechi și elimina membri.</p></section>
+    <section><h2>Pornește un apel video sau vocal</h2><p>Într-o cameră, alege Intră în apel sau Doar voce. Browserul îți va solicita accesul la microfon și, dacă ai ales video, la cameră. Poți opri microfonul, camera sau părăsi apelul oricând.</p></section>
+    <section><h2>Ține evidența conversațiilor</h2><p>Marchează camerele favorite, folosește filtrul Necitite pentru conversațiile urmărite și salvează mesaje cu semnul de carte. Pentru spam sau hărțuire, poți raporta un mesaj moderatorilor.</p></section>
+    <a class="btn btn-brand mt-3" href="{% url 'chat:index' %}">Mergi la camere</a>
+</article>
+{% endblock %}

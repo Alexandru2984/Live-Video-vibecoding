@@ -2,6 +2,7 @@ import secrets
 
 from django.utils.cache import patch_cache_control, patch_vary_headers
 
+from .context import indexable_page
 from .security import trusted_proxy
 
 
@@ -40,6 +41,8 @@ class ContentSecurityPolicyMiddleware:
             'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
         )
         response.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
+        if (response.status_code != 200 or not indexable_page(request)):
+            response.setdefault('X-Robots-Tag', 'noindex, nofollow')
         is_invite = request.path.startswith('/join/')
         if is_invite:
             response['Referrer-Policy'] = 'no-referrer'

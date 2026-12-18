@@ -156,3 +156,12 @@ button, a, input, textarea, select { touch-action: manipulation; }
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 .saved-message-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 10px 20px; }
+.public-room-preview, .information-page { max-width: 760px; margin: 0 auto; padding: clamp(20px, 5vw, 48px); border: 1px solid var(--surface-border); border-radius: 16px; background: var(--surface); }
+.public-room-preview h1, .information-page h1 { font-size: clamp(1.9rem, 5vw, 3rem); overflow-wrap: anywhere; letter-spacing: -.035em; }
+.preview-main { display: flex; align-items: center; gap: 16px; }
+.preview-room-icon { display: grid; flex-shrink: 0; place-items: center; background: var(--brand-soft); color: var(--brand-1); width: 64px; height: 64px; border-radius: 16px; font-size: 2rem; }
+.preview-description { margin: 24px 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.information-page section { border-top: 1px solid var(--surface-border); margin-top: 25px; padding-top: 25px; }
+.information-page h2 { font-size: 1.35rem; }
+.information-page p { line-height: 1.65; }

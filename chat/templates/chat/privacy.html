@@ -1,0 +1,14 @@
+{% extends 'chat/base.html' %}
+{% block title %}Confidențialitate și datele contului{% endblock %}
+{% block meta_description %}Informații despre camerele publice și private, datele contului, mesajele salvate și apelurile WebRTC pe micutu chat.{% endblock %}
+{% block og_title %}Confidențialitate pe micutu chat{% endblock %}
+{% block seo_head %}{% endblock %}
+{% block content %}
+<article class="information-page">
+    <h1>Confidențialitate și date</h1>
+    <section><h2>Camere și conversații</h2><p>Numele și descrierile camerelor publice sunt vizibile vizitatorilor. Istoricul unei camere poate fi accesat de utilizatori autentificați cu acces la cameră. Camerele private sunt disponibile proprietarului și membrilor invitați, iar mesajele directe celor doi participanți.</p><p>Mesajele sunt stocate pe server. Moderatorii autorizați pot analiza rapoarte și conversațiile asociate acestora.</p></section>
+    <section><h2>Apeluri video și voce</h2><p>Apelurile folosesc WebRTC și necesită permisiunea browserului pentru microfon și cameră. În funcție de configurație și rețea, participanții pot comunica direct sau printr-un server TURN. Conexiunile directe pot dezvălui adresa IP celuilalt participant.</p></section>
+    <section><h2>Contul tău</h2><p>Emailul este opțional la înregistrare. Setările contului îți permit să schimbi parola, să exportezi datele disponibile, să dezactivezi primirea de conversații directe noi și să ștergi contul.</p><p>Sesiunile folosesc cookie-uri pentru autentificare și protecția formularelor. Preferința de temă și opțiunile de notificare sunt salvate în browser.</p></section>
+    {% if user.is_authenticated %}<a class="btn btn-brand" href="{% url 'chat:profile' %}">Setările contului</a>{% else %}<a class="btn btn-brand" href="{% url 'chat:login' %}">Conectează-te</a>{% endif %}
+</article>
+{% endblock %}
