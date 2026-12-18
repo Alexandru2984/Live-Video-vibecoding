@@ -80,7 +80,7 @@ def index(request):
     )
     for r in room_list:
         r.display_name = r.display_name_for(request.user)
-        r.online_users = _presence_list(room_group_name(r.name))
+        r.online_users = _presence_list(room_group_name(r.pk))
         r.online_count = len(r.online_users)
     return render(request, 'chat/index.html', {'rooms': room_list})
 
@@ -256,7 +256,7 @@ def room_invite(request, room_name):
         )
     _bump_rate(rate_key, 3600)
     token = signing.dumps(
-        {'room': chat_room.name, 'v': chat_room.invite_version},
+        {'room_id': chat_room.pk, 'v': chat_room.invite_version},
         salt=INVITE_SALT,
     )
     link = request.build_absolute_uri(reverse('chat:room_join', args=[token]))
@@ -272,14 +272,15 @@ def room_join(request, token):
     except signing.BadSignature:
         flash.error(request, 'Linkul de invitație este invalid sau a expirat.')
         return redirect('chat:index')
-    if isinstance(payload, dict):
-        room_name = payload.get('room', '')
-        token_version = payload.get('v', 1)
-    else:
-        room_name = str(payload)
-        token_version = 1
-    chat_room = get_object_or_404(ChatRoom, name=room_name)
-    if token_version != chat_room.invite_version:
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get('room_id')) is not int
+        or type(payload.get('v')) is not int
+    ):
+        flash.error(request, 'Invitația este veche sau invalidă. Cere un link nou.')
+        return redirect('chat:index')
+    chat_room = get_object_or_404(ChatRoom, pk=payload['room_id'])
+    if payload['v'] != chat_room.invite_version:
         flash.error(request, 'Linkul de invitație a fost revocat de proprietar.')
         return redirect('chat:index')
     if chat_room.is_direct:
@@ -288,7 +289,17 @@ def room_join(request, token):
         return redirect('chat:room', room_name=chat_room.name)
     if request.method == 'GET':
         return render(request, 'chat/invite.html', {'chat_room': chat_room})
-    chat_room.members.add(request.user)
+    # Claim the current version under a write transaction. A concurrent kick,
+    # revocation or deletion cannot race the membership grant.
+    with transaction.atomic():
+        valid = ChatRoom.objects.filter(
+            pk=chat_room.pk, invite_version=payload['v'], is_private=True,
+            dm_user_low__isnull=True,
+        ).update(invite_version=F('invite_version'))
+        if not valid:
+            flash.error(request, 'Invitația a expirat sau a fost revocată.')
+            return redirect('chat:index')
+        chat_room.members.add(request.user)
     flash.success(request, f'Ai fost adăugat în camera {chat_room.name}.')
     return redirect('chat:room', room_name=chat_room.name)
 
@@ -334,9 +345,13 @@ def room_kick_member(request, room_name):
             {'success': False, 'error': 'Utilizatorul nu este membru al camerei.'},
             status=404,
         )
-    chat_room.members.remove(target)
+    with transaction.atomic():
+        ChatRoom.objects.filter(pk=chat_room.pk).update(
+            invite_version=F('invite_version') + 1,
+        )
+        chat_room.members.remove(target)
     async_to_sync(get_channel_layer().group_send)(
-        room_group_name(chat_room.name),
+        room_group_name(chat_room.pk),
         {'type': 'member_kicked', 'username': target.username},
     )
     return JsonResponse({'success': True, 'username': target.username})
@@ -359,17 +374,27 @@ def room_update(request, room_name):
         return JsonResponse({
             'success': False, 'error': 'Mesajele directe rămân private.',
         }, status=403)
+    changes = {}
     if 'description' in request.POST:
-        chat_room.description = request.POST.get('description', '').strip()[:1000]
+        changes['description'] = request.POST.get('description', '').strip()[:1000]
     if 'topic' in request.POST:
-        chat_room.topic = request.POST.get('topic', '').strip()[:250]
+        changes['topic'] = request.POST.get('topic', '').strip()[:250]
     if 'is_private' in request.POST:
-        chat_room.is_private = request.POST.get('is_private') in ('on', 'true', '1')
-        if chat_room.is_private:
-            chat_room.members.add(request.user)
-    chat_room.save(update_fields=['description', 'topic', 'is_private'])
+        private = request.POST.get('is_private') in ('on', 'true', '1')
+        changes['is_private'] = private
+        # Any visibility change invalidates invites from the previous audience.
+        with transaction.atomic():
+            ChatRoom.objects.filter(pk=chat_room.pk).exclude(is_private=private).update(
+                invite_version=F('invite_version') + 1,
+            )
+            ChatRoom.objects.filter(pk=chat_room.pk).update(**changes)
+            if private:
+                chat_room.members.add(request.user)
+    elif changes:
+        ChatRoom.objects.filter(pk=chat_room.pk).update(**changes)
+    chat_room.refresh_from_db()
     async_to_sync(get_channel_layer().group_send)(
-        room_group_name(chat_room.name), {
+        room_group_name(chat_room.pk), {
             'type': 'room_access_changed',
             'is_private': chat_room.is_private,
             'description': chat_room.description,
@@ -564,11 +589,9 @@ def room_delete(request, room_name):
     if chat_room.owner_id != request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate șterge camera.'}, status=403)
-    # Tell connected clients first; their sockets survive until they navigate.
-    async_to_sync(get_channel_layer().group_send)(
-        room_group_name(chat_room.name), {'type': 'room_deleted'},
-    )
+    group = room_group_name(chat_room.pk)
     chat_room.delete()
+    async_to_sync(get_channel_layer().group_send)(group, {'type': 'room_deleted'})
     return JsonResponse({'success': True})
 
 
@@ -819,12 +842,14 @@ def delete_account(request):
         elif request.user.check_password(request.POST.get('password', '')):
             user = request.user
             private_rooms = list(
-                ChatRoom.objects.filter(owner=user, is_private=True).values_list('name', flat=True)
+                ChatRoom.objects.filter(
+                    Q(owner=user, is_private=True) | Q(dm_user_low=user) | Q(dm_user_high=user)
+                ).values_list('pk', flat=True)
             )
             channel_layer = get_channel_layer()
-            for rname in private_rooms:
+            for room_id in private_rooms:
                 async_to_sync(channel_layer.group_send)(
-                    room_group_name(rname), {'type': 'room_deleted'},
+                    room_group_name(room_id), {'type': 'room_deleted'},
                 )
             ChatRoom.objects.filter(owner=user, is_private=True).delete()
             logout(request)

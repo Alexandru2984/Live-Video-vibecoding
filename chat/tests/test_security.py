@@ -93,7 +93,7 @@ class DirectMessageSecurityTests(TestCase):
         room.members.add(self.mallory)
         self.assertFalse(room.can_access(self.mallory))
         self.client.force_login(self.mallory)
-        token = signing.dumps({'room': room.name, 'v': room.invite_version}, salt=INVITE_SALT)
+        token = signing.dumps({'room_id': room.pk, 'v': room.invite_version}, salt=INVITE_SALT)
         self.assertEqual(self.client.get(f'/join/{token}/').status_code, 403)
         self.assertEqual(self.client.get(f'/room/{room.name}/messages/').status_code, 403)
         self.assertEqual(self.client.get(f'/room/{room.name}/export/').status_code, 403)
@@ -160,7 +160,7 @@ class InviteConsentSecurityTests(TestCase):
         owner = User.objects.create_user('invite_owner')
         reader = User.objects.create_user('invite_reader')
         room = ChatRoom.objects.create(name='invite_consent', owner=owner, is_private=True)
-        token = signing.dumps({'room': room.name, 'v': room.invite_version}, salt=INVITE_SALT)
+        token = signing.dumps({'room_id': room.pk, 'v': room.invite_version}, salt=INVITE_SALT)
         path = f'/join/{token}/'
         client = Client(enforce_csrf_checks=True)
         client.force_login(reader)
@@ -170,6 +170,30 @@ class InviteConsentSecurityTests(TestCase):
         self.assertFalse(room.members.filter(pk=reader.pk).exists())
         self.assertEqual(client.post(path, HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value).status_code, 302)
         self.assertTrue(room.members.filter(pk=reader.pk).exists())
+
+    def test_invite_cannot_grant_access_to_a_recreated_room(self):
+        owner = User.objects.create_user('former_owner')
+        reader = User.objects.create_user('former_guest')
+        room = ChatRoom.objects.create(name='reused', owner=owner, is_private=True)
+        self.client.force_login(owner)
+        invite = self.client.post('/room/reused/invite/').json()['invite_url']
+        room.delete()
+        replacement = ChatRoom.objects.create(name='reused', owner=owner, is_private=True)
+        self.client.force_login(reader)
+        self.assertEqual(self.client.post(invite).status_code, 404)
+        self.assertFalse(replacement.can_access(reader))
+
+    def test_kick_invalidates_preexisting_invites(self):
+        owner = User.objects.create_user('kick_owner')
+        reader = User.objects.create_user('kick_guest')
+        room = ChatRoom.objects.create(name='kick_room', owner=owner, is_private=True)
+        room.members.add(reader)
+        self.client.force_login(owner)
+        invite = self.client.post('/room/kick_room/invite/').json()['invite_url']
+        self.assertEqual(self.client.post('/room/kick_room/kick/', {'username': reader.username}).status_code, 200)
+        self.client.force_login(reader)
+        self.assertRedirects(self.client.post(invite), '/')
+        self.assertFalse(room.can_access(reader))
 
 
 class AuthenticationBoundaryTests(TestCase):

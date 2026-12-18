@@ -193,7 +193,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
         # Recheck recipients as well as senders; a formerly public room may now be private.
         if (
             self.joined and not message['type'].startswith('websocket.')
-            and message['type'] not in ('room_deleted', 'member_kicked')
+            and message['type'] != 'room_deleted'
+            and not (
+                message['type'] == 'member_kicked'
+                and message['username'] == self.user.username
+            )
             and not await self.ensure_authorized()
         ):
             return
@@ -201,7 +205,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def connect(self):
         self.room_name = self.scope['url_route']['kwargs']['room_name']
-        self.room_group_name = room_group_name(self.room_name)
+        self.room_id = None
         self.user = self.scope.get('user')
         self._buckets = {}
 
@@ -223,6 +227,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.close(code=4403)  # 4403 = forbidden (app-defined)
             return
 
+        self.room_group_name = room_group_name(self.room_id)
         self.peer_id = secrets.token_hex(8)
         self.in_call = False
         self.peer_group_name = _peer_group(self.room_group_name, self.peer_id)
@@ -653,6 +658,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 'type': 'member_kicked',
                 'error': 'Ai fost eliminat din această cameră de proprietar.',
             }))
+            self._access_revoked = True
             await self.close(code=4403)
         else:
             await self.send(text_data=json.dumps({
@@ -781,25 +787,34 @@ class ChatConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def room_access(self):
         """None: room missing. False: private, not a member. True: welcome."""
-        if not get_user_model().objects.filter(pk=self.user.pk, is_active=True).exists():
+        user = get_user_model().objects.filter(pk=self.user.pk, is_active=True).first()
+        if user is None or user.username != self.user.username:
             return False
-        room = ChatRoom.objects.filter(name=self.room_name).first()
+        self.user = user
+        rooms = ChatRoom.objects.all()
+        if self.room_id is None:
+            room = rooms.filter(name=self.room_name).first()
+        else:
+            room = rooms.filter(pk=self.room_id).first()
         if room is None:
             return None
-        return room.can_access(self.user)
+        if not room.can_access(user):
+            return False
+        self.room_id = room.pk
+        return True
 
     @database_sync_to_async
     def delete_own_message(self, message_id):
         # Ownership and room scoping enforced in the query itself.
         deleted, _ = Message.objects.filter(
-            id=message_id, user=self.user, room__name=self.room_name,
+            id=message_id, user=self.user, room_id=self.room_id,
         ).delete()
         return deleted > 0
 
     @database_sync_to_async
     def edit_own_message(self, message_id, new_content):
         msg = Message.objects.filter(
-            id=message_id, user=self.user, room__name=self.room_name,
+            id=message_id, user=self.user, room_id=self.room_id,
         ).select_related('room').first()
         if msg is None or not msg.room.can_access(self.user):
             return None
@@ -813,7 +828,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     def toggle_reaction(self, message_id, emoji):
         msg = (
             Message.objects
-            .filter(id=message_id, room__name=self.room_name)
+            .filter(id=message_id, room_id=self.room_id)
             .select_related('room')
             .first()
         )
@@ -836,7 +851,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     def toggle_pin_message(self, message_id):
         msg = (
             Message.objects
-            .filter(id=message_id, room__name=self.room_name)
+            .filter(id=message_id, room_id=self.room_id)
             .select_related('room', 'user')
             .first()
         )
@@ -856,7 +871,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def save_message(self, message, reply_to_id=None):
-        room = ChatRoom.objects.filter(name=self.room_name).first()
+        room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None or not room.can_access(self.user):
             # Room was deleted or private access was revoked mid-session.
             return None, None
@@ -875,7 +890,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def create_poll_db(self, question, options):
-        room = ChatRoom.objects.filter(name=self.room_name).first()
+        room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None or not room.can_access(self.user):
             return None
         poll = Poll.objects.create(room=room, creator=self.user, question=question)
@@ -893,7 +908,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def vote_poll_db(self, poll_id, option_id):
         poll = (
-            Poll.objects.filter(id=poll_id, room__name=self.room_name)
+            Poll.objects.filter(id=poll_id, room_id=self.room_id)
             .select_related('room', 'creator')
             .first()
         )
@@ -920,7 +935,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def close_poll_db(self, poll_id):
         poll = (
-            Poll.objects.filter(id=poll_id, room__name=self.room_name)
+            Poll.objects.filter(id=poll_id, room_id=self.room_id)
             .select_related('room', 'creator')
             .first()
         )
@@ -944,7 +959,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def set_room_topic_db(self, topic):
-        room = ChatRoom.objects.filter(name=self.room_name).first()
+        room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None:
             return None
         if room.owner_id != self.user.id and not self.user.is_staff:

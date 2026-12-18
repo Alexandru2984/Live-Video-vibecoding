@@ -41,6 +41,21 @@ class SocketAccessSecurityTests(TransactionTestCase):
             await owner.disconnect()
         async_to_sync(body)()
 
+    def test_old_socket_cannot_write_into_recreated_room(self):
+        async def body():
+            reader = await self.connect_user(self.reader)
+            await sync_to_async(self.room.delete)()
+            replacement = await sync_to_async(ChatRoom.objects.create)(
+                name='access_test', owner=self.owner,
+            )
+            await reader.send_json_to({'message': 'old socket'})
+            output = await reader.receive_output(timeout=1)
+            self.assertEqual(output['type'], 'websocket.close')
+            self.assertEqual(output['code'], 4404)
+            self.assertFalse(await sync_to_async(replacement.messages.exists)())
+            await reader.disconnect()
+        async_to_sync(body)()
+
     def test_revoked_member_cannot_send_typing_or_call_signals(self):
         self.room.is_private = True
         self.room.save()
