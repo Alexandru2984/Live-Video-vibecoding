@@ -1,0 +1,9 @@
+{
+  "name": "micutu-chat-vendor-assets",
+  "private": true,
+  "description": "Pinned sources for the self-hosted browser assets",
+  "dependencies": {
+    "bootstrap": "5.3.9",
+    "bootstrap-icons": "1.11.3"
+  }
+}
