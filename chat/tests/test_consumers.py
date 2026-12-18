@@ -402,6 +402,19 @@ class ChatConsumerTests(TransactionTestCase):
             await a.disconnect(); await b.disconnect()
         async_to_sync(body)()
 
+    def test_room_owner_can_moderate_messages_in_group_room(self):
+        self.room.owner = self.ana
+        self.room.save()
+        message = Message.objects.create(room=self.room, user=self.john, content='abuse')
+        async def body():
+            owner, _, _ = await self._connect(self.ana)
+            await drain(owner)
+            await owner.send_json_to({'type': 'delete_message', 'id': message.pk})
+            self.assertTrue(any(m.get('type') == 'message_deleted' for m in await drain(owner)))
+            self.assertFalse(await sync_to_async(Message.objects.filter(pk=message.pk).exists)())
+            await owner.disconnect()
+        async_to_sync(body)()
+
     def test_cannot_delete_someone_elses_message(self):
         async def body():
             a, _, _ = await self._connect(self.ana)

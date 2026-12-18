@@ -137,6 +137,44 @@ class Message(models.Model):
         return f'{self.user.username}: {self.content[:50]}'
 
 
+class SavedMessage(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='saved_messages')
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='bookmarks')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'message'], name='chat_unique_saved_message'),
+        ]
+
+
+class MessageReport(models.Model):
+    class Category(models.TextChoices):
+        SPAM = 'spam', 'Spam'
+        HARASSMENT = 'harassment', 'Hărțuire'
+        THREAT = 'threat', 'Amenințare'
+        OTHER = 'other', 'Alt motiv'
+
+    reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='message_reports')
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='reports')
+    message = models.ForeignKey(
+        Message, null=True, on_delete=models.SET_NULL, related_name='reports',
+    )
+    category = models.CharField(max_length=16, choices=Category.choices)
+    details = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['reporter', 'message'], name='chat_unique_message_report',
+            ),
+        ]
+
+
 class MessageReaction(models.Model):
     message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='reactions')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='message_reactions')
@@ -162,6 +200,7 @@ class UserProfile(models.Model):
     status_emoji = models.CharField(max_length=16, blank=True)
     status_text = models.CharField(max_length=80, blank=True)
     avatar_color = models.CharField(max_length=7, blank=True)
+    allow_new_direct_messages = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):

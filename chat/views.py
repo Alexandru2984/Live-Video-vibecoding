@@ -31,9 +31,10 @@ from .consumers import _presence_list
 from .forms import RegistrationForm
 from .groups import room_group_name
 from .models import (
-    ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, RoomPreference, UserProfile,
+    ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, MessageReport,
+    RoomPreference, SavedMessage, UserProfile,
 )
-from .security import bump_rate as _bump_rate, client_ip as _client_ip, parse_id
+from .security import bump_rate as _bump_rate, client_ip as _client_ip, parse_id, valid_text
 
 # How many messages a history page returns.
 HISTORY_PAGE_SIZE = 30
@@ -62,6 +63,7 @@ def _serialize_message(m):
         'is_pinned': m.is_pinned,
         'reply_to': m.serialize_reply(),
         'reactions': m.serialize_reactions(),
+        'is_saved': getattr(m, 'is_saved', False),
     }
 
 
@@ -164,6 +166,9 @@ def room(request, room_name):
     # Last page of messages, returned oldest-first for display.
     messages = list(
         chat_room.messages
+        .annotate(is_saved=Exists(SavedMessage.objects.filter(
+            user=request.user, message=OuterRef('pk'),
+        )))
         .select_related('user', 'reply_to__user')
         .prefetch_related('reactions__user')
         .order_by('-id')[:HISTORY_PAGE_SIZE]
@@ -194,6 +199,10 @@ def room(request, room_name):
     preference = RoomPreference.objects.filter(user=request.user, room=chat_room).first()
     return render(request, 'chat/room.html', {
         'preference': preference,
+        'report_categories': MessageReport.Category.choices,
+        'can_moderate': not chat_room.is_direct and (
+            chat_room.owner_id == request.user.pk or request.user.is_staff
+        ),
         'room_name': room_name,
         'room_title': chat_room.display_name_for(request.user),
         'chat_room': chat_room,
@@ -218,6 +227,9 @@ def room_messages(request, room_name):
         return JsonResponse({'error': 'forbidden'}, status=403)
     qs = (
         chat_room.messages
+        .annotate(is_saved=Exists(SavedMessage.objects.filter(
+            user=request.user, message=OuterRef('pk'),
+        )))
         .select_related('user', 'reply_to__user')
         .prefetch_related('reactions__user')
     )
@@ -255,12 +267,69 @@ def room_search(request, room_name):
         return JsonResponse({'messages': []})
     matches = list(
         chat_room.messages
+        .annotate(is_saved=Exists(SavedMessage.objects.filter(
+            user=request.user, message=OuterRef('pk'),
+        )))
         .select_related('user', 'reply_to__user')
         .prefetch_related('reactions__user')
         .filter(Q(content__icontains=query) | Q(user__username__icontains=query))
         .order_by('-id')[:HISTORY_PAGE_SIZE]
     )
     return JsonResponse({'messages': [_serialize_message(m) for m in matches]})
+
+
+@login_required
+@require_http_methods(['POST'])
+def save_message(request, room_name, message_id):
+    chat_room = get_object_or_404(ChatRoom.objects.visible_to(request.user), name=room_name)
+    message_id = parse_id(message_id)
+    message = get_object_or_404(chat_room.messages, pk=message_id)
+    saved = request.POST.get('saved')
+    if saved not in ('true', 'false'):
+        return JsonResponse({'error': 'invalid saved state'}, status=400)
+    if _bump_rate(f'message-save:{request.user.pk}', 60) > 60:
+        return JsonResponse({'error': 'Prea multe modificări.'}, status=429)
+    if saved == 'true':
+        SavedMessage.objects.get_or_create(user=request.user, message=message)
+    else:
+        SavedMessage.objects.filter(user=request.user, message=message).delete()
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'is_saved': saved == 'true'})
+    return redirect('chat:saved_messages')
+
+
+@login_required
+def saved_messages(request):
+    visible_rooms = ChatRoom.objects.visible_to(request.user)
+    bookmarks = SavedMessage.objects.filter(
+        user=request.user, message__room__in=visible_rooms,
+    ).select_related('message__user', 'message__room', 'message__room__dm_user_low',
+                     'message__room__dm_user_high')
+    page = Paginator(bookmarks, 24).get_page(request.GET.get('page'))
+    for bookmark in page.object_list:
+        bookmark.room_title = bookmark.message.room.display_name_for(request.user)
+    return render(request, 'registration/saved_messages.html', {'page': page})
+
+
+@login_required
+@require_http_methods(['POST'])
+def report_message(request, room_name, message_id):
+    chat_room = get_object_or_404(ChatRoom.objects.visible_to(request.user), name=room_name)
+    message = get_object_or_404(chat_room.messages, pk=parse_id(message_id))
+    if message.user_id == request.user.pk:
+        return JsonResponse({'error': 'Nu poți raporta propriul mesaj.'}, status=400)
+    category = request.POST.get('category')
+    details = request.POST.get('details', '').strip()
+    if (category not in MessageReport.Category.values
+            or len(details) > 300 or not valid_text(details)):
+        return JsonResponse({'error': 'Alege un motiv valid.'}, status=400)
+    if _bump_rate(f'message-report:{request.user.pk}', 3600) > 10:
+        return JsonResponse({'error': 'Prea multe raportări. Încearcă mai târziu.'}, status=429)
+    _, created = MessageReport.objects.get_or_create(
+        reporter=request.user, message=message,
+        defaults={'room': chat_room, 'category': category, 'details': details},
+    )
+    return JsonResponse({'success': True, 'created': created})
 
 
 @login_required
@@ -433,6 +502,21 @@ def room_kick_member(request, room_name):
 
 @login_required
 @require_http_methods(['POST'])
+def room_leave(request, room_name):
+    chat_room = get_object_or_404(ChatRoom.objects.visible_to(request.user), name=room_name)
+    if not chat_room.is_private or chat_room.is_direct or chat_room.owner_id == request.user.pk:
+        return HttpResponseForbidden('Nu poți părăsi această cameră.')
+    chat_room.members.remove(request.user)
+    async_to_sync(get_channel_layer().group_send)(room_group_name(chat_room.pk), {
+        'type': 'member_kicked', 'username': request.user.username,
+        'error': 'Ai părăsit camera.',
+    })
+    flash.success(request, 'Ai părăsit camera.')
+    return redirect('chat:index')
+
+
+@login_required
+@require_http_methods(['POST'])
 def room_update(request, room_name):
     """Owner-only: update room description or privacy status."""
     chat_room = get_object_or_404(ChatRoom, name=room_name)
@@ -545,6 +629,11 @@ def start_dm(request, username):
     dm_room = ChatRoom.objects.filter(**pair).first()
     created = False
     if dm_room is None:
+        if UserProfile.objects.filter(user=target, allow_new_direct_messages=False).exists():
+            return JsonResponse(
+                {'success': False, 'error': 'Acest utilizator nu acceptă conversații noi.'},
+                status=403,
+            )
         rate_key = f'room-create-rl:{request.user.pk}'
         if cache.get(rate_key, 0) >= settings.ROOM_CREATION_RATE_LIMIT:
             return JsonResponse({
@@ -610,17 +699,24 @@ def user_profile_json(request, username):
 @login_required
 def profile_view(request):
     """Self-service user profile page with custom status, bio, avatar color, and stats."""
-    profile, _ = UserProfile.objects.get_or_create(user=request.user)
     if request.method == 'POST':
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
         profile.bio = (request.POST.get('bio') or '').strip()[:300]
         profile.status_emoji = (request.POST.get('status_emoji') or '').strip()[:16]
         profile.status_text = (request.POST.get('status_text') or '').strip()[:80]
         raw_color = (request.POST.get('avatar_color') or '').strip()
         profile.avatar_color = raw_color if HEX_COLOR_RE.fullmatch(raw_color) else ''
+        if 'dm_preference' in request.POST:
+            profile.allow_new_direct_messages = (
+                request.POST.get('allow_new_direct_messages') == 'on'
+            )
         profile.save()
         flash.success(request, 'Profilul tău a fost actualizat.')
         return redirect('chat:profile')
 
+    profile = UserProfile.objects.filter(user=request.user).first()
+    if profile is None:
+        profile = UserProfile(user=request.user)
     stats = {
         'messages_sent': Message.objects.filter(user=request.user).count(),
         'rooms_owned': ChatRoom.objects.filter(owner=request.user).count(),
@@ -651,6 +747,7 @@ def account_export(request):
             'status_emoji': profile.status_emoji if profile else '',
             'status_text': profile.status_text if profile else '',
             'avatar_color': profile.avatar_color if profile else '',
+            'allow_new_direct_messages': profile.allow_new_direct_messages if profile else True,
         },
         'owned_rooms': list(
             ChatRoom.objects.filter(owner=request.user).values_list('name', flat=True)

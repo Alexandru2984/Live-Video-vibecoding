@@ -1,6 +1,7 @@
 from django.contrib import admin
+from django.utils import timezone
 from .forms import RateLimitedAdminAuthenticationForm
-from .models import ChatRoom, Message, MessageReaction, Poll, PollOption, UserProfile
+from .models import ChatRoom, Message, MessageReaction, MessageReport, Poll, PollOption, UserProfile
 
 admin.site.login_form = RateLimitedAdminAuthenticationForm
 
@@ -53,3 +54,18 @@ class PollAdmin(admin.ModelAdmin):
     list_filter = ('is_closed', 'room')
     search_fields = ('question', 'creator__username', 'room__name')
     inlines = [PollOptionInline]
+
+
+@admin.register(MessageReport)
+class MessageReportAdmin(admin.ModelAdmin):
+    list_display = ('room', 'category', 'reporter', 'created_at', 'resolved_at')
+    list_filter = ('category', 'resolved_at')
+    readonly_fields = ('room', 'message', 'reporter', 'category', 'details', 'created_at')
+    actions = ['resolve_reports']
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.action(description='Mark selected reports as resolved')
+    def resolve_reports(self, request, queryset):
+        queryset.filter(resolved_at__isnull=True).update(resolved_at=timezone.now())

@@ -310,3 +310,6 @@
 .presence-user { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--ink); text-align: left; padding: 4px 0; border-radius: 6px; }
 .presence-user:hover { color: var(--brand-1); }
 @media (hover: none) { .emoji-panel button { min-width: 40px; min-height: 40px; } }
+.msg-actions { flex-wrap: wrap; max-width: 100%; }
+.msg-save-btn[aria-pressed="true"], #favoriteRoomBtn[aria-pressed="true"] { color: var(--brand-1); }
+@media (max-width: 479.98px) { .msg-actions { margin-left: 0 !important; width: 100%; } .msg-action-btn, .msg-del { min-width: 36px; min-height: 36px; } }

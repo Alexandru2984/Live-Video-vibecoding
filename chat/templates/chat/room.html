@@ -58,6 +58,9 @@
             <i aria-hidden="true" class="bi bi-people-fill"></i> <span id="mobileOnlineCount">1</span>
         </button>
 
+        {% if chat_room.is_private and not chat_room.is_direct and chat_room.owner_id != user.id %}
+        <form method="post" action="{% url 'chat:room_leave' room_name %}">{% csrf_token %}<button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="Părăsește camera" title="Părăsește camera"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></button></form>
+        {% endif %}
         {% if chat_room.owner_id == user.id %}
             <span id="ownerControls" class="d-inline-flex gap-1">
                 {% csrf_token %}
@@ -185,7 +188,7 @@
                     <div class="chat-empty"><span class="chat-empty-mark" aria-hidden="true">Salut.</span><h2>De aici începe conversația.</h2><p>Spune ceva. Cineva trebuie să fie primul.</p></div>
                     {% for message in chat_messages %}
                         <div class="message {% if message.user_id == user.id %}own-message{% endif %}"
-                             data-mid="{{ message.id }}"
+                             data-mid="{{ message.id }}" data-saved="{{ message.is_saved|yesno:'true,false' }}"
                              data-username="{{ message.user.username }}"
                              data-raw="{{ message.content }}"
                              data-pinned="{{ message.is_pinned|yesno:'true,false' }}"
@@ -219,7 +222,9 @@
                                                     <i aria-hidden="true" class="bi bi-pin-angle"></i>
                                                 </button>
                                             {% endif %}
-                                            {% if message.user_id == user.id %}
+                                            <button type="button" class="msg-action-btn msg-save-btn" aria-pressed="{{ message.is_saved|yesno:'true,false' }}" title="{% if message.is_saved %}Elimină mesajul salvat{% else %}Salvează mesajul{% endif %}" aria-label="{% if message.is_saved %}Elimină mesajul salvat{% else %}Salvează mesajul{% endif %}"><i class="bi bi-bookmark{% if message.is_saved %}-fill{% endif %}" aria-hidden="true"></i></button>
+                                            {% if message.user_id != user.id %}<button type="button" class="msg-action-btn msg-report-btn" title="Raportează mesajul" aria-label="Raportează mesajul"><i class="bi bi-flag" aria-hidden="true"></i></button>{% endif %}
+                                            {% if message.user_id == user.id or can_moderate %}
                                                 <button type="button" class="msg-del" title="Șterge mesajul" aria-label="Șterge mesajul">&times;</button>
                                             {% endif %}
                                         </span>
@@ -389,6 +394,19 @@
 {{ room_polls|json_script:"initial-polls" }}
 <form id="globalCsrfForm" class="d-none">{% csrf_token %}</form>
 
+<div class="modal fade" id="reportMessageModal" tabindex="-1" aria-labelledby="reportMessageTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+        <form id="reportMessageForm">
+            <div class="modal-header"><h2 class="modal-title fs-5" id="reportMessageTitle">Raportează mesajul</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Închide"></button></div>
+            <div class="modal-body"><p>Raportul va fi disponibil moderatorilor platformei.</p>
+                <label class="form-label" for="reportCategory">Motiv</label><select class="form-select mb-3" id="reportCategory" name="category" required>{% for value, label in report_categories %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+                <label class="form-label" for="reportDetails">Detalii (opțional)</label><textarea class="form-control" id="reportDetails" name="details" maxlength="300" rows="3"></textarea><p id="reportFeedback" class="form-text" role="status"></p>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Anulează</button><button type="submit" class="btn btn-brand">Trimite raportul</button></div>
+        </form>
+    </div></div>
+</div>
+
 <!-- Create Poll Modal -->
 <div class="modal fade" id="createPollModal" tabindex="-1" aria-labelledby="createPollModalLabel" aria-hidden="true">
     <div class="modal-dialog">
@@ -460,6 +478,7 @@
     const roomName = JSON.parse(document.getElementById('room-name').textContent);
     const userName = "{{ user.username|escapejs }}";
     const isAuthenticated = {{ user.is_authenticated|yesno:"true,false" }};
+    const canModerate = {{ can_moderate|yesno:"true,false" }};
     const isRoomOwnerOrStaff = {% if chat_room.owner_id == user.id or user.is_staff %}true{% else %}false{% endif %};
     const messagesUrl = "{% url 'chat:room_messages' room_name %}";
     const searchUrl = "{% url 'chat:room_search' room_name %}";
@@ -753,6 +772,7 @@
         el.dataset.username = data.username || '';
         el.dataset.raw = data.message || '';
         el.dataset.pinned = data.is_pinned ? 'true' : 'false';
+        el.dataset.saved = data.is_saved ? 'true' : 'false';
         el.dataset.date = data.iso ? data.iso.slice(0, 10) : localDateStr(new Date());
 
         let messageClass = '';
@@ -817,7 +837,19 @@
                 pinBtn.title = 'Fixează / eliberează mesajul'; pinBtn.innerHTML = '<i aria-hidden="true" class="bi bi-pin-angle"></i>';
                 actions.appendChild(pinBtn);
             }
-            if (data.username === userName) {
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button'; saveBtn.className = 'msg-action-btn msg-save-btn';
+            const saveIcon = document.createElement('i');
+            saveIcon.setAttribute('aria-hidden', 'true'); saveBtn.appendChild(saveIcon);
+            setSavedState(saveBtn, !!data.is_saved);
+            actions.appendChild(saveBtn);
+            if (data.username !== userName) {
+                const reportBtn = document.createElement('button');
+                reportBtn.type = 'button'; reportBtn.className = 'msg-action-btn msg-report-btn';
+                reportBtn.title = 'Raportează mesajul'; reportBtn.innerHTML = '<i aria-hidden="true" class="bi bi-flag"></i>';
+                actions.appendChild(reportBtn);
+            }
+            if (data.username === userName || canModerate) {
                 const del = document.createElement('button');
                 del.type = 'button'; del.className = 'msg-del';
                 del.title = 'Șterge mesajul'; del.setAttribute('aria-label', 'Șterge mesajul');
@@ -1478,6 +1510,52 @@
         if (isNearBottom() && !document.hidden) clearUnread();
     });
 
+    function setSavedState(button, saved) {
+        button.setAttribute('aria-pressed', String(saved));
+        button.querySelector('i').className = 'bi bi-bookmark' + (saved ? '-fill' : '');
+        button.title = saved ? 'Elimină mesajul salvat' : 'Salvează mesajul';
+        button.setAttribute('aria-label', button.title);
+    }
+    async function toggleSavedMessage(button, messageId) {
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            const response = await roomPost(messagesUrl + messageId + '/save/', {
+                saved: String(button.getAttribute('aria-pressed') !== 'true'),
+            });
+            if (!response.ok) throw new Error('Nu am putut salva mesajul.');
+            const data = await response.json();
+            setSavedState(button, data.is_saved);
+        } catch (error) { showError(error.message); }
+        finally { button.disabled = false; }
+    }
+    const reportForm = document.getElementById('reportMessageForm');
+    const reportModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('reportMessageModal'));
+    const reportFeedback = document.getElementById('reportFeedback');
+    let reportMessageId = null;
+    function openReport(messageId) {
+        reportMessageId = messageId;
+        reportForm.reset();
+        reportFeedback.textContent = '';
+        reportModal.show();
+    }
+    reportForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const submit = reportForm.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        try {
+            const response = await roomPost(messagesUrl + reportMessageId + '/report/', new FormData(reportForm));
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Raportul nu a putut fi trimis.');
+            reportFeedback.textContent = data.created ? 'Raport trimis.' : 'Ai raportat deja acest mesaj.';
+            submit.textContent = 'Raport înregistrat';
+        } catch (error) { reportFeedback.textContent = error.message; }
+        finally { submit.disabled = false; }
+    });
+    document.getElementById('reportMessageModal').addEventListener('hidden.bs.modal', function () {
+        reportForm.querySelector('button[type="submit"]').textContent = 'Trimite raportul';
+    });
+
     // ---- message actions delegation (reply, react, edit, pin, delete) -----
     function removeMessage(id) {
         if (id == null) return;
@@ -1524,7 +1602,11 @@
         if (!node) return;
         const mid = parseInt(node.dataset.mid, 10);
 
-        if (e.target.closest('.msg-del')) {
+        if (e.target.closest('.msg-save-btn')) {
+            toggleSavedMessage(e.target.closest('.msg-save-btn'), mid);
+        } else if (e.target.closest('.msg-report-btn')) {
+            openReport(mid);
+        } else if (e.target.closest('.msg-del')) {
             if (!window.confirm('Ștergi acest mesaj pentru toată lumea?')) return;
             send({ type: 'delete_message', id: mid });
         } else if (e.target.closest('.msg-reply-btn')) {

@@ -704,7 +704,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if self.user.username == event['username']:
             await self.send(text_data=json.dumps({
                 'type': 'member_kicked',
-                'error': 'Ai fost eliminat din această cameră de proprietar.',
+                'error': event.get('error', 'Ai fost eliminat din această cameră de proprietar.'),
             }))
             self._access_revoked = True
             await self.close(code=4403)
@@ -860,10 +860,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def delete_own_message(self, message_id):
-        # Ownership and room scoping enforced in the query itself.
-        deleted, _ = Message.objects.filter(
-            id=message_id, user=self.user, room_id=self.room_id,
-        ).delete()
+        room = ChatRoom.objects.filter(pk=self.room_id).first()
+        if room is None or not room.can_access(self.user):
+            return False
+        messages = Message.objects.filter(id=message_id, room=room)
+        if room.is_direct or (room.owner_id != self.user.pk and not self.user.is_staff):
+            messages = messages.filter(user=self.user)
+        deleted, _ = messages.delete()
         return deleted > 0
 
     @database_sync_to_async
