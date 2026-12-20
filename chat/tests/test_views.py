@@ -590,6 +590,7 @@ class ProfileDmAndExportViewTests(TestCase):
 
 class IceServersViewTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.user = User.objects.create_user('caller', password=STRONG)
 
     def test_requires_login(self):
@@ -611,11 +612,20 @@ class IceServersViewTests(TestCase):
         data = self.client.get('/ice-servers/').json()
         turn = next(s for s in data['iceServers'] if 'username' in s)
         expiry, _, username = turn['username'].partition(':')
-        self.assertEqual(username, 'caller')
+        self.assertEqual(username, f'video-{self.user.pk}')
         expected = base64.b64encode(
             hmac.new(b'top-secret', turn['username'].encode(), hashlib.sha1).digest()
         ).decode()
         self.assertEqual(turn['credential'], expected)
+
+    @override_settings(
+        TURN_URLS=['turn:turn.example.com:3478'], TURN_SHARED_SECRET='top-secret',
+    )
+    def test_turn_credential_issuance_is_rate_limited_per_account(self):
+        self.client.force_login(self.user)
+        for _ in range(20):
+            self.assertEqual(self.client.get('/ice-servers/').status_code, 200)
+        self.assertEqual(self.client.get('/ice-servers/').status_code, 429)
 
     @override_settings(
         TURN_URLS=['turn:turn.example.com:3478'],

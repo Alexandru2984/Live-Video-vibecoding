@@ -975,8 +975,11 @@ def ice_servers(request):
     if settings.STUN_URLS:
         servers.append({'urls': settings.STUN_URLS})
     if settings.TURN_URLS and settings.TURN_SHARED_SECRET:
+        if _bump_rate(f'turn-credentials:{request.user.pk}', 60) > 20:
+            return JsonResponse({'error': 'Prea multe solicitări de apel.'}, status=429)
         expiry = int(time.time()) + settings.TURN_CREDENTIAL_TTL
-        username = f'{expiry}:{request.user.username}'
+        # coturn quotas use the stable REST identity; avoid exposing usernames in relay logs.
+        username = f'{expiry}:video-{request.user.pk}'
         digest = hmac.new(
             settings.TURN_SHARED_SECRET.encode('utf-8'),
             username.encode('utf-8'),
