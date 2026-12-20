@@ -16,6 +16,19 @@ For coturn, configure a realm, `use-auth-secret` and the shared secret through t
 
 Set `WEBRTC_FORCE_RELAY=True` only when usable TURN is configured. This avoids direct peer address exposure through ICE and consumes relay bandwidth. The server returns `iceTransportPolicy: relay`; the browser never silently falls back to default STUN when the configuration request fails.
 
+## Production relay operations
+
+The production deployment uses a dedicated `video-turn` coturn container managed by `/opt/video-turn/compose.yml`. Its private configuration is `/opt/video-turn/turnserver.conf`; the application reads the matching secret from `/etc/video/video.env`. The container uses its own TURN realm and credentials, separate from other relay services on the host.
+
+- Clients use the relay's public IPv4 address on port 3479 over UDP or TCP. The relay allocates UDP endpoints in ports 62000–62499. The host firewall permits only these required public relay ports. TURN over TLS is not configured.
+- The application issues four-hour credentials and keeps automatic ICE selection enabled.
+- Coturn limits allocations to 24 per user and 80 in total, with a per-allocation limit of 500,000 bytes/s and aggregate reservation capacity of 40,000,000 bytes/s. Coturn reserves bandwidth per allocation during ICE gathering, including candidates that are never selected. Size both allocation and bandwidth limits for the mesh topology, multiple candidate transports and reconnects. A TURN 486 error can indicate exhausted allocation or bandwidth capacity.
+- The container has a read-only root filesystem, bounded resources, automatic restart and a STUN health check. Aggregate Prometheus metrics are available locally at `http://127.0.0.1:9642/metrics` with no username labels. Examine `turn_total_allocations` when investigating exhausted quotas. The STUN health check alone does not establish that media can traverse the relay.
+
+Use the existing Compose service for maintenance. Before changing its private configuration, back it up with root-only permissions, check the Compose configuration, and verify that no other service owns its ports. Avoid host-wide coturn installation scripts, global configuration replacement and shared-secret rotation outside a coordinated maintenance window.
+
+For a relay reachability check, use separate authenticated browser sessions in a private test room, explicitly select relay-only ICE in those test sessions and verify that both selected candidates are relay candidates, DTLS is connected, and remote media bytes arrive. Test UDP and TCP separately, repeat calls, and check that allocations and room occupancy return to their previous levels after leaving. WebRTC media is protected by DTLS-SRTP; TURN/TLS would add encryption of the client-to-relay transport and can help on networks that restrict other TURN transports.
+
 ## Browser workflow
 
 1. Connect to a room and wait for its WebSocket to become authenticated.
