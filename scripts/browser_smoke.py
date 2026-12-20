@@ -107,6 +107,7 @@ def browser_flow(url):
         expect(writer.locator('#callCount')).to_have_text('1')
         writer.get_by_role('button', name='Ieși din apel').click()
         expect(reader.locator('#callCount')).to_have_text('0')
+        expect(writer.locator('#callCount')).to_have_text('0')
         assert reader.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         reader.goto(url + '/account/saved/')
         expect(reader.get_by_text('Browser smoke message', exact=True)).to_be_visible()

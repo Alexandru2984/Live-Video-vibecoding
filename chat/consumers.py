@@ -462,7 +462,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def handle_call_leave(self, data):
-        if await self.is_rate_limited('call') or not self.in_call:
+        # Leaving frees a call slot even when other call actions exhausted their budget.
+        if not self.in_call:
             return
         self.in_call = False
         _, count = _call_remove(self.room_group_name, self.peer_id)
@@ -779,11 +780,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
             }))
 
     async def call_leave(self, event):
-        if event['peer'] != self.peer_id:
-            await self.send(text_data=json.dumps({
-                'type': 'call_leave', 'username': event['username'],
-                'peer': event['peer'], 'call_count': event['call_count'],
-            }))
+        # The departing tab also needs the updated occupancy badge.
+        await self.send(text_data=json.dumps({
+            'type': 'call_leave', 'username': event['username'],
+            'peer': event['peer'], 'call_count': event['call_count'],
+        }))
 
     async def call_present(self, event):
         if not self.in_call or not _peer_in_call(self.room_group_name, event['peer']):

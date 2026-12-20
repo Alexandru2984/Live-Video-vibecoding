@@ -372,6 +372,27 @@ class ChatConsumerTests(TransactionTestCase):
                 await a.disconnect(); await b.disconnect()
         async_to_sync(body)()
 
+    def test_call_leave_updates_departing_peer_even_when_call_budget_is_exhausted(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            b, _, _ = await self._connect(self.john)
+            await drain(a); await drain(b)
+            await a.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
+            limit, _ = chat.consumers.RATE_LIMITS['call']
+            for _ in range(limit):
+                await a.send_json_to({'type': 'call_hand', 'raised': True})
+            await drain(a); await drain(b)
+            await a.send_json_to({'type': 'call_leave'})
+            for comm in (a, b):
+                self.assertTrue(any(m.get('type') == 'call_leave' and m.get('call_count') == 1 for m in await drain(comm)))
+            await b.send_json_to({'type': 'call_leave'})
+            for comm in (a, b):
+                self.assertTrue(any(m.get('type') == 'call_leave' and m.get('call_count') == 0 for m in await drain(comm)))
+            await a.disconnect(); await b.disconnect()
+        async_to_sync(body)()
+
     def test_disconnect_while_in_call_broadcasts_leave(self):
         async def body():
             a, _, _ = await self._connect(self.ana)
