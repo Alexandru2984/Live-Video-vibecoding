@@ -1,0 +1,23 @@
+{% load chat_ui %}<dialog id="palette" aria-label="Caută o cameră sau o persoană">
+    <div class="palette-head">{% icon 'search' %}<input type="search" placeholder="Cameră sau persoană" aria-label="Caută o cameră sau o persoană" maxlength="100" autocomplete="off"></div>
+    <ul></ul>
+</dialog>
+<dialog id="createRoom" aria-labelledby="createRoomTitle">
+    <div class="dialog-head"><h2 id="createRoomTitle">Cameră nouă</h2><button type="button" class="icon-btn" data-close aria-label="Închide">{% icon 'x-lg' %}</button></div>
+    <form id="createRoomForm" class="dialog-body" method="post" action="{% url 'chat:create_room' %}">{% csrf_token %}
+        <p class="note note-error" role="alert" hidden></p>
+        <div class="field"><label for="room_name">Numele camerei</label><input id="room_name" name="room_name" maxlength="100" pattern="[A-Za-z0-9_]*[A-Za-z0-9][A-Za-z0-9_]*" placeholder="gasca_noastra" aria-describedby="room-name-help" autocomplete="off" required><p class="field-note" id="room-name-help">Litere fără diacritice, cifre și _.</p></div>
+        <div class="field"><label for="description">Despre ce e</label><textarea id="description" name="description" rows="2" maxlength="1000"></textarea></div>
+        <div class="field"><label for="category">Categorie</label><select id="category" name="category">{% for key, label in nav.categories %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+        <label class="switch"><input type="checkbox" name="is_private"><span>Doar cu invitație<small>Nu apare în lista publică.</small></span></label>
+        <button type="submit" class="btn btn-primary btn-wide">Creează camera</button>
+    </form>
+</dialog>
+<dialog id="newDirect" aria-labelledby="newDirectTitle">
+    <div class="dialog-head"><h2 id="newDirectTitle">Mesaj direct</h2><button type="button" class="icon-btn" data-close aria-label="Închide">{% icon 'x-lg' %}</button></div>
+    <form id="directForm" class="dialog-body" method="post" action="{% url 'chat:start_dm_form' %}">{% csrf_token %}
+        <p class="note note-error" role="alert" hidden></p>
+        <div class="field"><label for="directUsername">Numele de utilizator</label><input id="directUsername" name="username" maxlength="150" autocapitalize="none" spellcheck="false" autocomplete="off" required></div>
+        <button type="submit" class="btn btn-primary btn-wide">Deschide conversația</button>
+    </form>
+</dialog>

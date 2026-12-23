@@ -1,147 +1,50 @@
-<!DOCTYPE html>
-{% load static %}
-<html lang="ro" data-bs-theme="light">
+{% load static chat_ui %}<!DOCTYPE html>
+<html lang="ro" data-icons="{% static 'icons.svg' %}" data-app-icon="{% static 'icon-192.png' %}">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#2855d9">
-    <meta name="description" content="{% block meta_description %}micutu chat — conversații, camere pentru prieteni și apeluri video. Un loc în care să mai stăm de vorbă.{% endblock %}">
-    <meta name="robots" content="{% if seo_indexable %}index, follow{% else %}noindex, nofollow{% endif %}">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <title>{% block title %}Chat{% endblock %} · micutu</title>
-    {% if seo_indexable %}
-    <link rel="canonical" href="{{ canonical_url }}">
-    <meta property="og:site_name" content="micutu chat">
+    <meta name="description" content="{% block meta_description %}Camere de chat live în română, mesaje vocale, jocuri și apeluri video de grup, direct din browser.{% endblock %}">
+    <meta name="robots" content="{% if seo_indexable %}index, follow{% else %}noindex, nofollow{% endif %}">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e121a">
+    {% if user.is_authenticated %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
+    {% if seo_indexable %}<link rel="canonical" href="{{ canonical_url }}">
+    <meta property="og:site_name" content="micutu">
     <meta property="og:locale" content="ro_RO">
-    <meta property="og:type" content="{% block og_type %}website{% endblock %}">
-    <meta property="og:title" content="{% block og_title %}micutu chat — Chat & Apeluri Video în Timp Real{% endblock %}">
-    <meta property="og:description" content="{% block og_description %}Platformă modernă de chat în timp real și apeluri video de grup WebRTC, cu camere publice și private, reacții și mesaje instant.{% endblock %}">
+    <meta property="og:type" content="website">
     <meta property="og:url" content="{{ canonical_url }}">
-    <meta property="og:image" content="{{ site_origin }}{% static 'icon-512.png' %}">
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="{% block twitter_title %}micutu chat — Chat & Apeluri Video în Timp Real{% endblock %}">
-    <meta name="twitter:description" content="{% block twitter_description %}Conversații în timp real, reacții, mențiuni și apeluri video de grup WebRTC.{% endblock %}">
-    <meta name="twitter:image" content="{{ site_origin }}{% static 'icon-512.png' %}">
-    {% block seo_head %}
-    <script type="application/ld+json" nonce="{{ csp_nonce }}">
-    {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "micutu chat",
-        "url": "{{ site_origin|escapejs }}/",
-        "browserRequirements": "Requires JavaScript and a modern browser for live chat and video",
-        "applicationCategory": "CommunicationApplication",
-        "operatingSystem": "All",
-        "inLanguage": "ro-RO",
-        "description": "Aplicație de chat în timp real și apeluri video de grup WebRTC cu camere publice și private."
-    }
-    </script>
-    {% endblock %}
-    {% endif %}
+    <meta property="og:title" content="{% block og_title %}micutu: camere de chat și apeluri video{% endblock %}">
+    <meta property="og:description" content="{% block og_description %}Camere de chat live în română, mesaje vocale, jocuri și apeluri video de grup, direct din browser.{% endblock %}">
+    <meta property="og:image" content="{{ site_origin }}{% static 'og.png' %}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Un bloc cu ferestrele luminate, seara, și textul: Vezi unde e lumină și urcă.">
+    <meta name="twitter:card" content="summary_large_image">
+    {% block seo_head %}{% endblock %}{% endif %}
     <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
     <link rel="icon" type="image/svg+xml" href="{% static 'brand.svg' %}">
     <link rel="apple-touch-icon" href="{% static 'icon-192.png' %}">
-
-    <!-- Set the theme before first paint to avoid a flash of the wrong colors. -->
-    <script nonce="{{ csp_nonce }}">
-        (function () {
-            try {
-                var saved = localStorage.getItem('theme');
-                var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                var theme = saved === 'light' || saved === 'dark' ? saved : (prefersDark ? 'dark' : 'light');
-                document.documentElement.setAttribute('data-bs-theme', theme);
-            } catch (e) {}
-        })();
-    </script>
-
-    <!-- Self-hosted (privacy: no third-party CDN sees our visitors). -->
-    <link href="{% static 'vendor/bootstrap.min.css' %}" rel="stylesheet">
-    <link href="{% static 'vendor/bootstrap-icons.min.css' %}" rel="stylesheet">
-
+    <link rel="preload" href="{% static 'fonts/sofia-sans-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{% static 'fonts/sofia-sans-condensed-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+    {# Apply a saved theme before the first paint. #}
+    <script nonce="{{ csp_nonce }}">try { var theme = localStorage.getItem('theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch (e) {}</script>
     <link href="{% static 'css/app.css' %}" rel="stylesheet">
     {% block extra_head %}{% endblock %}
+    <script type="module" src="{% static 'js/app.js' %}"></script>
 </head>
-<body class="{% block body_class %}{% endblock %}">
-    <a class="skip-link" href="#main-content">Sari la conținut</a>
-    <nav class="navbar app-nav" aria-label="Navigare principală">
-        <div class="container">
-            <a class="navbar-brand" href="{% url 'chat:index' %}" aria-label="micutu, pagina principală">
-                <svg class="brand-mark" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M4 5h20a8 8 0 0 1 8 8v11a7 7 0 0 1-7 7H14l-9 4V14a9 9 0 0 1-1-9Z" fill="currentColor"/><path d="M11 23V13h4l3 5 3-5h4v10" stroke="var(--paper)" stroke-width="2.6" stroke-linejoin="round"/></svg>
-                <span>micutu<span class="brand-dot">.</span></span>
-            </a>
-            <a class="nav-section" href="{% url 'chat:index' %}"><i class="bi bi-chat-square-text" aria-hidden="true"></i>Camere</a>
-            <div class="nav-actions">
-                <button id="themeToggle" type="button" class="theme-toggle" title="Schimbă tema" aria-label="Activează tema întunecată">
-                    <i class="bi bi-moon" aria-hidden="true"></i>
-                </button>
-                {% if user.is_authenticated %}
-                    <div class="dropdown">
-                        <button type="button" class="nav-account dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Meniul contului {{ user.username }}">
-                            <span class="nav-avatar" aria-hidden="true">{{ user.username|slice:":2"|upper }}</span>
-                            <span class="nav-account-name">{{ user.username }}</span>
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="{% url 'chat:saved_messages' %}"><i class="bi bi-bookmark" aria-hidden="true"></i> Mesaje salvate</a></li>
-                            <li><a class="dropdown-item" href="{% url 'chat:profile' %}"><i class="bi bi-person" aria-hidden="true"></i> Profilul meu</a></li>
-                            <li><a class="dropdown-item" href="{% url 'chat:account_export' %}"><i class="bi bi-download" aria-hidden="true"></i> Exportă datele mele</a></li>
-                            <li><hr class="dropdown-divider"></li>
-                            <li><a class="dropdown-item" href="{% url 'chat:password_change' %}"><i class="bi bi-key" aria-hidden="true"></i> Schimbă parola</a></li>
-                            <li><a class="dropdown-item text-danger" href="{% url 'chat:delete_account' %}"><i class="bi bi-trash" aria-hidden="true"></i> Șterge contul</a></li>
-                            <li><hr class="dropdown-divider"></li>
-                            <li><form method="post" action="{% url 'chat:logout' %}">{% csrf_token %}<button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Deconectare</button></form></li>
-                        </ul>
-                    </div>
-                {% else %}
-                    <a class="btn btn-outline-secondary btn-sm" href="{% url 'chat:login' %}">Conectare</a>
-                    {% if registration_open %}<a class="btn btn-brand btn-sm" href="{% url 'chat:register' %}">Cont nou</a>{% endif %}
-                {% endif %}
-            </div>
-        </div>
-    </nav>
-
-    <main id="main-content" class="container app-main" tabindex="-1">
-        {% if messages %}
-            {% for message in messages %}
-                <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show py-2" role="alert">
-                    {{ message }}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Închide"></button>
-                </div>
-            {% endfor %}
-        {% endif %}
-        {% block content %}{% endblock %}
-    </main>
-
-    <footer class="container app-footer">
-        <span>micutu. Mai aproape, chiar și de departe.</span>
-        <nav class="footer-links" aria-label="Informații"><a href="{% url 'chat:index' %}">Camere</a><a href="{% url 'chat:help' %}">Ajutor</a><a href="{% url 'chat:privacy' %}">Confidențialitate</a></nav>
-    </footer>
-    <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
-    <script nonce="{{ csp_nonce }}">
-        (function () {
-            var toggle = document.getElementById('themeToggle');
-            var icon = toggle ? toggle.querySelector('i') : null;
-            function sync() {
-                var dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-                if (icon) icon.className = dark ? 'bi bi-sun' : 'bi bi-moon';
-                if (toggle) toggle.setAttribute('aria-label', dark ? 'Activează tema luminoasă' : 'Activează tema întunecată');
-                var meta = document.querySelector('meta[name="theme-color"]');
-                if (meta) meta.content = dark ? '#102b39' : '#2855d9';
-            }
-            sync();
-            if (toggle) {
-                toggle.addEventListener('click', function () {
-                    var dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-                    var next = dark ? 'light' : 'dark';
-                    document.documentElement.setAttribute('data-bs-theme', next);
-                    try { localStorage.setItem('theme', next); } catch (e) {}
-                    sync();
-                });
-            }
-            if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.register('/sw.js').catch(function () {});
-            }
-        })();
-    </script>
-    {% block scripts %}{% endblock %}
+<body class="{% block body_class %}{% endblock %}"{% if user.is_authenticated %} data-user="{{ user.username }}"{% endif %}{% block body_data %}{% endblock %}>
+<a class="skip-link" href="#main-content">Sari la conținut</a>
+{% if user.is_authenticated %}{% sidebar as nav %}<div class="shell">{% include 'chat/_sidebar.html' %}{% else %}{% include 'chat/_site_head.html' %}{% endif %}
+{% block main %}
+<main id="main-content" class="{% if user.is_authenticated %}app-main{% else %}{% block main_class %}public-main{% endblock %}{% endif %}" tabindex="-1">
+    {% if user.is_authenticated %}<div class="mobile-head"><a class="brand" href="{% url 'chat:index' %}">{% include 'chat/_mark.html' %}micutu</a><button type="button" class="icon-btn" data-palette aria-label="Caută o cameră">{% icon 'search' %}</button></div>{% endif %}
+    {% for message in messages %}<p class="note note-{{ message.tags|default:'info' }}" role="alert">{{ message }}</p>{% endfor %}
+    {% block content %}{% endblock %}
+</main>
+{% endblock %}
+{% if user.is_authenticated %}</div>{% block tabbar %}{% include 'chat/_tabbar.html' %}{% endblock %}{% include 'chat/_dialogs.html' %}{% else %}{% include 'chat/_site_foot.html' %}{% endif %}
+<div id="toasts" class="toasts" popover="manual" role="status" aria-live="polite"></div>
+{% block scripts %}{% endblock %}
 </body>
 </html>

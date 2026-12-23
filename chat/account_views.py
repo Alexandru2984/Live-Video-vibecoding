@@ -33,8 +33,10 @@ from .models import (
 )
 from .security import (
     bump_rate as _bump_rate, client_ip as _client_ip, login_rate_blocked, login_rate_keys,
-    remember_device,
+    remember_device, valid_text,
 )
+from .serializers import default_color
+from .uploads import UploadError, replace_avatar
 
 # Failed-login window (seconds) for the per-IP/per-username counters.
 LOGIN_RATE_WINDOW = 600
@@ -352,15 +354,30 @@ def profile_view(request):
     """Self-service user profile page with custom status, bio, avatar color, and stats."""
     if request.method == 'POST':
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        try:
+            if request.FILES.get('avatar') or 'remove_avatar' in request.POST:
+                if _bump_rate(f'avatar:{request.user.pk}', 3600) > 20:
+                    raise UploadError('Ai schimbat poza de prea multe ori. Revino mai târziu.')
+                replace_avatar(profile, request.FILES.get('avatar'))
+        except UploadError as error:
+            flash.error(request, str(error))
+            return redirect('chat:profile')
+        text = [request.POST.get(key) or '' for key in ('bio', 'status_emoji', 'status_text')]
+        if not all(map(valid_text, text)):
+            return HttpResponse(status=400)
         profile.bio = (request.POST.get('bio') or '').strip()[:300]
         profile.status_emoji = (request.POST.get('status_emoji') or '').strip()[:16]
         profile.status_text = (request.POST.get('status_text') or '').strip()[:80]
         raw_color = (request.POST.get('avatar_color') or '').strip()
-        profile.avatar_color = raw_color if HEX_COLOR_RE.fullmatch(raw_color) else ''
+        # The colour picker always sends a value; the automatic colour is not a choice.
+        chosen = HEX_COLOR_RE.fullmatch(raw_color) and raw_color != default_color(
+            request.user.username)
+        profile.avatar_color = raw_color if chosen else ''
         if 'dm_preference' in request.POST:
             profile.allow_new_direct_messages = (
                 request.POST.get('allow_new_direct_messages') == 'on'
             )
+            profile.send_read_receipts = request.POST.get('send_read_receipts') == 'on'
         profile.save()
         flash.success(request, 'Profilul tău a fost actualizat.')
         return redirect('chat:profile')
@@ -376,6 +393,7 @@ def profile_view(request):
     }
     return render(request, 'registration/profile.html', {
         'profile': profile,
+        'default_color': default_color(request.user.username),
         'stats': stats,
         'blocks': UserBlock.objects.filter(
             blocker=request.user).select_related('blocked').order_by('blocked__username'),
@@ -403,6 +421,7 @@ def account_export(request):
             'status_text': profile.status_text if profile else '',
             'avatar_color': profile.avatar_color if profile else '',
             'allow_new_direct_messages': profile.allow_new_direct_messages if profile else True,
+            'send_read_receipts': profile.send_read_receipts if profile else True,
         },
         'owned_rooms': list(
             ChatRoom.objects.filter(owner=request.user).values_list('name', flat=True)
@@ -425,6 +444,7 @@ def account_export(request):
             {
                 'id': m.id,
                 'room': m.room.name,
+                'kind': m.kind,
                 'content': m.content,
                 'timestamp': timezone.localtime(m.timestamp).isoformat(),
             }

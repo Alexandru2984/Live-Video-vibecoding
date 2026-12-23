@@ -1,10 +1,28 @@
+import secrets
+
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.utils import timezone
 
-ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯')
+ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯', '👏', '🙏', '👀', '🤝')
+
+
+def new_file_key():
+    return secrets.token_hex(16)
+
+
+class RoomCategory(models.TextChoices):
+    GENERAL = 'general', 'Generale'
+    FRIENDS = 'prietenie', 'Prietenie'
+    GAMES = 'jocuri', 'Jocuri'
+    MUSIC = 'muzica', 'Muzică'
+    FILM = 'filme', 'Filme și seriale'
+    TECH = 'tehnologie', 'Tehnologie'
+    SPORT = 'sport', 'Sport'
+    STUDY = 'invatare', 'Învățare'
+    CITY = 'orase', 'Orașe'
 
 
 class PostRefused(Exception):
@@ -40,6 +58,9 @@ class ChatRoom(models.Model):
     # delete them except via the admin, same as before).
     owner = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name='owned_rooms',
+    )
+    category = models.CharField(
+        max_length=16, choices=RoomCategory.choices, default=RoomCategory.GENERAL, db_index=True,
     )
     is_private = models.BooleanField(default=False)
     members = models.ManyToManyField(User, blank=True, related_name='joined_rooms')
@@ -132,9 +153,21 @@ class RoomPreference(models.Model):
 
 
 class Message(models.Model):
+    class Kind(models.TextChoices):
+        TEXT = 'text', 'Text'
+        ROLL = 'roll', 'Rezultat generat de server'
+        POLL = 'poll', 'Sondaj'
+        GAME = 'game', 'Joc'
+        IMAGE = 'image', 'Imagine'
+        VOICE = 'voice', 'Mesaj vocal'
+
+    # Kinds whose text belongs to the author; server results must stay as issued.
+    EDITABLE_KINDS = (Kind.TEXT, Kind.IMAGE)
+
     room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='messages')
     user = models.ForeignKey(User, on_delete=models.CASCADE)
-    content = models.TextField()
+    kind = models.CharField(max_length=8, choices=Kind.choices, default=Kind.TEXT)
+    content = models.TextField(blank=True)
     timestamp = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
     is_pinned = models.BooleanField(default=False)
@@ -160,8 +193,12 @@ class Message(models.Model):
         return {
             'id': self.reply_to.id,
             'username': self.reply_to.user.username,
-            'message': self.reply_to.content[:120],
+            'message': self.reply_to.summary(120),
         }
+
+    def summary(self, length):
+        labels = {self.Kind.IMAGE: 'Imagine', self.Kind.VOICE: 'Mesaj vocal'}
+        return (self.content or labels.get(self.kind, ''))[:length]
 
     def serialize_reactions(self):
         grouped = {}
@@ -210,6 +247,7 @@ class MessageReport(models.Model):
     reported_username = models.CharField(max_length=150, blank=True)
     room_name = models.CharField(max_length=100, blank=True)
     message_text = models.TextField(blank=True)
+    attachment_key = models.CharField(max_length=32, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
@@ -247,7 +285,9 @@ class UserProfile(models.Model):
     status_emoji = models.CharField(max_length=16, blank=True)
     status_text = models.CharField(max_length=80, blank=True)
     avatar_color = models.CharField(max_length=7, blank=True)
+    avatar_key = models.CharField(max_length=32, blank=True, db_index=True)
     allow_new_direct_messages = models.BooleanField(default=True)
+    send_read_receipts = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
@@ -255,6 +295,10 @@ class UserProfile(models.Model):
 
 
 class Poll(models.Model):
+    # Polls created before they became part of the timeline have no message.
+    message = models.OneToOneField(
+        Message, null=True, blank=True, on_delete=models.CASCADE, related_name='poll',
+    )
     room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='polls')
     creator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='created_polls')
     question = models.CharField(max_length=250)
@@ -409,3 +453,63 @@ class UserBlock(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['blocker', 'blocked'], name='chat_unique_block'),
         ]
+
+
+class Attachment(models.Model):
+    """One processed file per message. The random key names the file and its URL."""
+
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name='attachment')
+    uploader = models.ForeignKey(User, on_delete=models.CASCADE, related_name='attachments')
+    key = models.CharField(max_length=32, unique=True, default=new_file_key)
+    content_type = models.CharField(max_length=32)
+    size = models.PositiveIntegerField()
+    width = models.PositiveIntegerField(null=True)
+    height = models.PositiveIntegerField(null=True)
+    duration = models.PositiveSmallIntegerField(null=True)
+
+    @property
+    def path(self):
+        return f'attachments/{self.key[:2]}/{self.key}'
+
+    def serialize(self):
+        return {
+            'url': f'/files/{self.key}/', 'type': self.content_type, 'size': self.size,
+            'width': self.width, 'height': self.height, 'duration': self.duration,
+        }
+
+
+class Notification(models.Model):
+    """An inbox entry. Direct messages use unread counters instead."""
+
+    class Kind(models.TextChoices):
+        MENTION = 'mention', 'te-a menționat'
+        REPLY = 'reply', 'ți-a răspuns'
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='notifications')
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'message'], name='chat_unique_notification'),
+        ]
+
+
+class Game(models.Model):
+    """A turn-based board game played inside a room; the server owns the rules."""
+
+    class Kind(models.TextChoices):
+        XO = 'xo', 'X și 0'
+        FOUR = 'four', '4 în linie'
+
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name='game')
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    host = models.ForeignKey(User, on_delete=models.CASCADE, related_name='+')
+    guest = models.ForeignKey(User, null=True, on_delete=models.CASCADE, related_name='+')
+    # One character per cell: '.', '1' (host) or '2' (guest).
+    board = models.CharField(max_length=42)
+    turn = models.PositiveSmallIntegerField(default=1)
+    # 0 while open, 1 or 2 for the winner, 3 for a draw.
+    result = models.PositiveSmallIntegerField(default=0)

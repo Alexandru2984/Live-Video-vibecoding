@@ -5,23 +5,26 @@ import secrets
 import threading
 import time
 from collections import Counter, defaultdict, deque
-from importlib import import_module
-from types import SimpleNamespace
 
-from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.contrib.auth import get_user, get_user_model
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from .board import add_stroke, clear_board, parse_stroke, snapshot, undo_stroke
+from .commands import run_command
+from .games import create_game, play, serialize_game
 from .groups import room_group_name, user_group_name
+from .live import SessionSocket, announce_call, announce_message
 from .moderation import check_slow_mode, log_moderation
 from .security import bump_rate, valid_id, valid_text
+from .serializers import person, room_messages, serialize_message
 from .models import (
     ALLOWED_REACTIONS,
     ChatRoom,
+    Game,
     Message,
     MessageReaction,
     Poll,
@@ -55,10 +58,18 @@ RATE_LIMITS = {
     'pin': (10, 10.0),
     'poll': (10, 10.0),
     'topic': (10, 10.0),
+    'call_state': (20, 10.0),
+    'call_reaction': (10, 10.0),
+    'game': (20, 10.0),
+    'board': (80, 10.0),
 }
 
-# Events without message content may rely on a very recent authorization check.
-STATUS_EVENTS = frozenset(('typing', 'presence', 'user_join', 'user_leave', 'call_hand'))
+# Frequent events without message content may rely on a very recent authorization check.
+# Removals and visibility changes send their own event, which is always checked.
+STATUS_EVENTS = frozenset((
+    'typing', 'presence', 'user_join', 'user_leave', 'call_hand', 'call_state', 'call_reaction',
+    'board_event',
+))
 STATUS_RECHECK_SECONDS = 5.0
 
 # --- Presence ---------------------------------------------------------------
@@ -68,11 +79,13 @@ STATUS_RECHECK_SECONDS = 5.0
 # need a shared store (e.g. a Redis set) instead.
 _presence_lock = threading.Lock()
 _room_members = defaultdict(Counter)
+_identities = {}
 
 
-def _presence_add(room, username):
+def _presence_add(room, username, identity=None):
     """Register one connection; returns the user's connection count afterwards."""
     with _presence_lock:
+        _identities[username] = identity or {}
         _room_members[room][username] += 1
         return _room_members[room][username]
 
@@ -89,13 +102,23 @@ def _presence_remove(room, username):
             del members[username]
         if not members:
             _room_members.pop(room, None)
+        if not any(username in others for others in _room_members.values()):
+            _identities.pop(username, None)
         return max(remaining, 0)
+
+
+def _presence_profiles(usernames):
+    with _presence_lock:
+        return {name: _identities.get(name, {}) for name in usernames}
 
 
 def _presence_list(room):
     with _presence_lock:
         return sorted(_room_members.get(room, {}))
 
+
+# Sockets with the whiteboard open, by room; the board is dropped with the last one.
+_board_viewers = Counter()
 
 # --- Video call membership ---------------------------------------------------
 # Peers are identified by a per-connection id, not by username: the same
@@ -173,7 +196,7 @@ def _call_count(room):
         return len(_call_members.get(room, ()))
 
 
-class ChatConsumer(AsyncWebsocketConsumer):
+class ChatConsumer(SessionSocket):
     """Per-room chat + WebRTC signalling.
 
     Security model:
@@ -189,31 +212,20 @@ class ChatConsumer(AsyncWebsocketConsumer):
     # Set only after the connection is fully accepted and registered; disconnect()
     # runs for rejected handshakes too, and must not tear down what never existed.
     joined = False
+    board_open = False
 
     async def ensure_authorized(self):
-        if getattr(self, '_access_revoked', False):
-            return False
-        code = await self.revoked_code()
-        if code is not None:
-            self._access_revoked = True
-            await self.close(code=code)
-            return False
-        self._authorized_at = time.monotonic()
-        return True
+        authorized = await super().ensure_authorized()
+        if authorized:
+            self._authorized_at = time.monotonic()
+        return authorized
 
     @database_sync_to_async
     def revoked_code(self):
         """Close code when the session, account or room access is no longer valid."""
-        if 'session' in self.scope:
-            # Reload the session store: the handshake's cached session survives logout.
-            session_store = import_module(settings.SESSION_ENGINE).SessionStore
-            current = get_user(SimpleNamespace(
-                session=session_store(session_key=self.scope['session'].session_key),
-            ))
-            if not current.is_authenticated or current.pk != self.user.pk:
-                return 4401
-        else:
-            current = get_user_model().objects.filter(pk=self.user.pk, is_active=True).first()
+        current = self.current_account()
+        if current is None and 'session' in self.scope:
+            return 4401
         access = self.check_room(current)
         if access:
             return None
@@ -300,7 +312,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         }))
 
         # Announce the user only on their first connection (not per extra tab).
-        if _presence_add(self.room_group_name, self.user.username) == 1:
+        if _presence_add(self.room_group_name, self.user.username, self.identity) == 1:
             await self.channel_layer.group_send(
                 self.room_group_name,
                 {'type': 'user_join', 'username': self.user.username},
@@ -324,19 +336,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 {'type': 'user_leave', 'username': self.user.username},
             )
         await self.broadcast_presence()
+        await self.handle_board_close({})
         for group in self.groups_joined:
             await self.channel_layer.group_discard(group, self.channel_name)
 
     async def broadcast_presence(self):
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {'type': 'presence', 'users': _presence_list(self.room_group_name)},
-        )
+        users = _presence_list(self.room_group_name)
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'presence', 'users': users, 'profiles': _presence_profiles(users),
+        })
 
     async def presence(self, event):
         await self.send(text_data=json.dumps({
             'type': 'presence',
             'users': event['users'],
+            'profiles': event['profiles'],
             'count': len(event['users']),
         }))
 
@@ -383,6 +397,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'vote_poll': self.handle_vote_poll,
             'close_poll': self.handle_close_poll,
             'set_topic': self.handle_set_topic,
+            'call_state': self.handle_call_state,
+            'call_reaction': self.handle_call_reaction,
+            'create_game': self.handle_create_game,
+            'play_game': self.handle_play_game,
+            'board_open': self.handle_board_open,
+            'board_close': self.handle_board_close,
+            'board_stroke': self.handle_board_stroke,
+            'board_undo': self.handle_board_undo,
+            'board_clear': self.handle_board_clear,
         }
         handler = handlers.get(message_type)
         if handler is not None:
@@ -404,24 +427,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         raw_reply = data.get('reply_to')
         reply_to_id = raw_reply if valid_id(raw_reply) else None
-        saved, reply_data = await self.save_message(message, reply_to_id)
-        if saved is None:
+        await self.publish_message(await self.save_message(message, reply_to_id))
+
+    async def publish_message(self, message):
+        """Broadcast a stored message, then notify people who follow or were mentioned."""
+        if message is None:
             return  # room vanished or access revoked mid-session
         await self.channel_layer.group_send(
             self.room_group_name,
-            {
-                'type': 'chat_message',
-                'id': saved.id,
-                'message': message,
-                'username': self.user.username,
-                'timestamp': self.get_timestamp(),
-                'iso': timezone.localtime(saved.timestamp).isoformat(),
-                'reply_to': reply_data,
-                'edited': False,
-                'is_pinned': False,
-                'reactions': [],
-            },
+            {'type': 'chat_message', 'data': await self.serialize(message)},
         )
+        await database_sync_to_async(announce_message)(message.room, message)
+
+    @database_sync_to_async
+    def serialize(self, message):
+        return serialize_message(message)
 
     # -- WebRTC mesh signalling (per-peer, identity stamped server-side) -----
     async def handle_webrtc_signal(self, data):
@@ -470,6 +490,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
         # the call answer with `call_present` so we know whom to offer to.
         if await self.is_rate_limited('call') or self.in_call:
             return
+        try:
+            await self.check_posting()
+        except PostRefused as refusal:
+            await self.send(text_data=json.dumps({
+                'type': 'call_denied', 'error': str(refusal),
+                'call_count': _call_count(self.room_group_name),
+            }))
+            return
         joined, count = _call_add(
             self.room_group_name, self.peer_id, settings.MAX_CALL_PARTICIPANTS,
         )
@@ -488,6 +516,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             {'type': 'call_join', 'username': self.user.username,
              'peer': self.peer_id, 'call_count': count},
         )
+        if count == 1:
+            await self.ring_other_participant()
 
     async def handle_call_leave(self, data):
         # Leaving frees a call slot even when other call actions exhausted their budget.
@@ -531,6 +561,105 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 'raised': bool(data.get('raised')),
             },
         )
+
+    async def handle_call_state(self, data):
+        """Tell the call which of our tracks are live, so tiles show it immediately."""
+        if not self.in_call or await self.is_rate_limited('call_state'):
+            return
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'call_state', 'peer': self.peer_id,
+            **{key: data.get(key) is True for key in ('audio', 'video', 'screen')},
+        })
+
+    async def handle_call_reaction(self, data):
+        emoji = data.get('emoji')
+        if (not self.in_call or not isinstance(emoji, str) or emoji not in ALLOWED_REACTIONS
+                or await self.is_rate_limited('call_reaction')):
+            return
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'call_reaction', 'peer': self.peer_id, 'emoji': emoji,
+        })
+
+    async def handle_create_game(self, data):
+        kind = data.get('kind')
+        if not isinstance(kind, str) or kind not in Game.Kind.values:
+            return
+        if await self.is_rate_limited('game') or await self.is_rate_limited():
+            await self.send_error('Prea repede. Așteaptă câteva secunde.')
+            return
+        await self.publish_message(await self.create_game_db(kind))
+
+    async def handle_play_game(self, data):
+        if not valid_id(data.get('id')) or await self.is_rate_limited('game'):
+            return
+        game = await self.play_game_db(data['id'], data.get('cell'))
+        if game is not None:
+            await self.channel_layer.group_send(
+                self.room_group_name, {'type': 'game_update', 'game': game})
+
+    # -- shared whiteboard ---------------------------------------------------
+    @property
+    def board_group_name(self):
+        return f'{self.room_group_name}.board'
+
+    async def handle_board_open(self, data):
+        if await self.is_rate_limited('board'):
+            return
+        if not self.board_open:
+            self.board_open = True
+            _board_viewers[self.room_id] += 1
+            await self.channel_layer.group_add(self.board_group_name, self.channel_name)
+        await self.send(text_data=json.dumps({
+            'type': 'board', 'strokes': snapshot(self.room_id),
+        }))
+
+    async def handle_board_close(self, data):
+        if not self.board_open:
+            return
+        self.board_open = False
+        await self.channel_layer.group_discard(self.board_group_name, self.channel_name)
+        _board_viewers[self.room_id] -= 1
+        if _board_viewers[self.room_id] <= 0:
+            del _board_viewers[self.room_id]
+            clear_board(self.room_id)
+
+    async def handle_board_stroke(self, data):
+        stroke = parse_stroke(data)
+        if not self.board_open or stroke is None or await self.is_rate_limited('board'):
+            return
+        await self.check_posting()
+        stroke_id = secrets.token_hex(6)
+        add_stroke(self.room_id, stroke_id, self.user.pk, stroke)
+        color, width, points = stroke
+        await self.channel_layer.group_send(self.board_group_name, {
+            'type': 'board_event', 'payload': {
+                'type': 'board_stroke', 'id': stroke_id, 'by': self.peer_id,
+                'color': color, 'width': width, 'points': list(points),
+            },
+        })
+
+    async def handle_board_undo(self, data):
+        if not self.board_open or await self.is_rate_limited('board'):
+            return
+        stroke_id = undo_stroke(self.room_id, self.user.pk)
+        if stroke_id is not None:
+            await self.channel_layer.group_send(self.board_group_name, {
+                'type': 'board_event', 'payload': {'type': 'board_undo', 'id': stroke_id},
+            })
+
+    async def handle_board_clear(self, data):
+        if not self.board_open or await self.is_rate_limited('board'):
+            return
+        if not await self.may_clear_board():
+            await self.send_error('Doar un moderator poate șterge toată tabla.')
+            return
+        clear_board(self.room_id)
+        await self.channel_layer.group_send(self.board_group_name, {
+            'type': 'board_event', 'payload': {'type': 'board_clear'},
+        })
+
+    async def board_event(self, event):
+        await self.send(text_data=json.dumps(event['payload']))
 
     async def handle_delete_message(self, data):
         """Delete one of your own messages (hard delete) and tell the room."""
@@ -625,11 +754,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if len(cleaned) < 2 or len(cleaned) > 6:
             await self.send_error('Sondajul trebuie să aibă între 2 și 6 opțiuni distincte.')
             return
-        poll_data = await self.create_poll_db(question, cleaned)
-        if poll_data is not None:
+        message = await self.create_poll_db(question, cleaned)
+        if message is not None:
+            await self.publish_message(message)
             await self.channel_layer.group_send(
                 self.room_group_name,
-                {'type': 'poll_update', 'poll': poll_data, 'is_new': True},
+                {'type': 'poll_update', 'poll': message.poll.serialize(), 'is_new': True},
             )
 
     async def handle_vote_poll(self, data):
@@ -691,18 +821,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     # -- outbound (group -> socket) -----------------------------------------
     async def chat_message(self, event):
-        await self.send(text_data=json.dumps({
-            'type': 'message',
-            'id': event['id'],
-            'message': event['message'],
-            'username': event['username'],
-            'timestamp': event['timestamp'],
-            'iso': event['iso'],
-            'reply_to': event.get('reply_to'),
-            'edited': event.get('edited', False),
-            'is_pinned': event.get('is_pinned', False),
-            'reactions': event.get('reactions', []),
-        }))
+        await self.send(text_data=json.dumps({'type': 'message', **event['data']}))
 
     async def message_edited(self, event):
         await self.send(text_data=json.dumps({
@@ -838,6 +957,30 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'raised': event['raised'],
         }))
 
+    async def call_state(self, event):
+        await self.send(text_data=json.dumps(event))
+
+    async def call_reaction(self, event):
+        await self.send(text_data=json.dumps(event))
+
+    async def game_update(self, event):
+        await self.send(text_data=json.dumps(event))
+
+    async def read_receipt(self, event):
+        if event['username'] != self.user.username:
+            await self.send(text_data=json.dumps(event))
+
+    async def member_muted(self, event):
+        if event['username'] != self.user.username:
+            return
+        await self.send_error('Un moderator ți-a oprit mesajele în această cameră.')
+        if self.in_call:
+            await self.handle_call_leave({})
+            await self.send(text_data=json.dumps({
+                'type': 'call_denied', 'error': 'Un moderator te-a scos din apel.',
+                'call_count': _call_count(self.room_group_name),
+            }))
+
     async def poll_update(self, event):
         await self.send(text_data=json.dumps({
             'type': 'poll_update',
@@ -879,7 +1022,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def room_access(self):
-        user = get_user_model().objects.filter(pk=self.user.pk, is_active=True).first()
+        user = get_user_model().objects.select_related('profile').filter(
+            pk=self.user.pk, is_active=True).first()
+        self.identity = person(user) if user is not None else {}
         return self.check_room(user)
 
     def check_room(self, user):
@@ -911,14 +1056,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if message is None:
             return False
         if message.user_id != self.user.pk:
-            log_moderation(room, self.user, f'a șters un mesaj al lui {message.user.username}')
+            log_moderation(room, self.user, f'a șters un mesaj scris de {message.user.username}')
         message.delete()
         return True
 
     @database_sync_to_async
     def edit_own_message(self, message_id, new_content):
         msg = Message.objects.filter(
-            id=message_id, user=self.user, room_id=self.room_id,
+            id=message_id, user=self.user, room_id=self.room_id, kind__in=Message.EDITABLE_KINDS,
         ).select_related('room').first()
         if msg is None or not msg.room.can_access(self.user):
             return None
@@ -972,49 +1117,86 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'id': msg.id,
             'is_pinned': msg.is_pinned,
             'username': msg.user.username,
-            'message': msg.content[:180],
+            'message': msg.summary(180),
             'pinned_by': self.user.username,
         }
 
-    @database_sync_to_async
-    def save_message(self, message, reply_to_id=None):
-        room = ChatRoom.objects.filter(pk=self.room_id).first()
-        if room is None or not room.can_access(self.user):
-            # Room was deleted or private access was revoked mid-session.
-            return None, None
-        room.check_can_post(self.user)
-        check_slow_mode(room, self.user)
-        reply_parent = None
-        if reply_to_id is not None:
-            reply_parent = (
-                Message.objects
-                .filter(id=reply_to_id, room=room)
-                .select_related('user')
-                .first()
-            )
-        saved = Message.objects.create(
-            room=room, user=self.user, content=message, reply_to=reply_parent,
-        )
-        return saved, saved.serialize_reply()
-
-    @database_sync_to_async
-    def create_poll_db(self, question, options):
-        room = ChatRoom.objects.filter(pk=self.room_id).first()
+    def postable_room(self):
+        """The room if this account may still write in it; None if it lost access."""
+        room = ChatRoom.objects.select_related(
+            'dm_user_low', 'dm_user_high').filter(pk=self.room_id).first()
         if room is None or not room.can_access(self.user):
             return None
         room.check_can_post(self.user)
+        return room
+
+    @database_sync_to_async
+    def check_posting(self):
+        self.postable_room()
+
+    @database_sync_to_async
+    def ring_other_participant(self):
+        room = ChatRoom.objects.select_related(
+            'dm_user_low', 'dm_user_high').filter(pk=self.room_id).first()
+        if room is not None and room.is_direct:
+            announce_call(room, self.user)
+
+    @database_sync_to_async
+    def may_clear_board(self):
+        room = ChatRoom.objects.filter(pk=self.room_id).first()
+        return room is not None and (room.is_direct or room.can_moderate(self.user))
+
+    @staticmethod
+    def reload_message(room, message):
+        message = room_messages(room).get(pk=message.pk)
+        message.room = room
+        return message
+
+    @database_sync_to_async
+    def save_message(self, text, reply_to_id=None):
+        room = self.postable_room()
+        if room is None:
+            return None
+        check_slow_mode(room, self.user)
+        parent = None
+        if reply_to_id is not None:
+            parent = Message.objects.filter(id=reply_to_id, room=room).first()
+        generated = run_command(text)
+        message = Message.objects.create(
+            room=room, user=self.user, content=generated or text, reply_to=parent,
+            kind=Message.Kind.ROLL if generated else Message.Kind.TEXT,
+        )
+        return self.reload_message(room, message)
+
+    @database_sync_to_async
+    def create_game_db(self, kind):
+        room = self.postable_room()
+        if room is None:
+            return None
+        return self.reload_message(room, create_game(room, self.user, kind))
+
+    @database_sync_to_async
+    def play_game_db(self, game_id, cell):
+        room = self.postable_room()
+        game = play(room, self.user, game_id, cell) if room is not None else None
+        return serialize_game(game) if game is not None else None
+
+    @database_sync_to_async
+    def create_poll_db(self, question, options):
+        room = self.postable_room()
+        if room is None:
+            return None
         with transaction.atomic():
-            poll = Poll.objects.create(room=room, creator=self.user, question=question)
+            message = Message.objects.create(
+                room=room, user=self.user, kind=Message.Kind.POLL, content=question,
+            )
+            poll = Poll.objects.create(
+                room=room, creator=self.user, question=question, message=message,
+            )
             PollOption.objects.bulk_create([
                 PollOption(poll=poll, text=opt_text) for opt_text in options
             ])
-        poll_full = (
-            Poll.objects.filter(pk=poll.pk)
-            .select_related('creator')
-            .prefetch_related('options__votes__user')
-            .first()
-        )
-        return poll_full.serialize() if poll_full else None
+        return self.reload_message(room, message)
 
     @database_sync_to_async
     def vote_poll_db(self, poll_id, option_id):
@@ -1075,7 +1257,3 @@ class ChatConsumer(AsyncWebsocketConsumer):
         room.topic = topic
         room.save(update_fields=['topic'])
         return room.topic
-
-    @staticmethod
-    def get_timestamp():
-        return timezone.localtime().strftime('%H:%M')

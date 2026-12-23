@@ -121,6 +121,8 @@ def room_moderate(request, room_name):
                 'type': 'member_kicked', 'username': target.username,
                 'error': 'Un moderator ți-a blocat accesul în această cameră.',
             })
+        else:
+            notify_room(room.pk, {'type': 'member_muted', 'username': target.username})
         return JsonResponse({'success': True})
     if action in ('unmute', 'unban'):
         kind = action.removeprefix('un')
@@ -138,10 +140,10 @@ def _change_role(request, room, target, action):
     with transaction.atomic():
         if action == 'promote':
             room.moderators.add(target)
-            summary = f'l-a numit moderator pe {target.username}'
+            summary = f'a dat rolul de moderator: {target.username}'
         elif action == 'demote':
             room.moderators.remove(target)
-            summary = f'i-a retras rolul de moderator lui {target.username}'
+            summary = f'a retras rolul de moderator: {target.username}'
         else:
             previous = room.owner
             ChatRoom.objects.filter(pk=room.pk).update(owner=target)
@@ -150,7 +152,7 @@ def _change_role(request, room, target, action):
                 room.moderators.add(previous)
                 if room.is_private:
                     room.members.add(previous)
-            summary = f'i-a transferat camera lui {target.username}'
+            summary = f'a transferat camera către {target.username}'
         log_moderation(room, request.user, summary)
     notify_room(room.pk, {'type': 'roles_changed'})
     return JsonResponse({'success': True})

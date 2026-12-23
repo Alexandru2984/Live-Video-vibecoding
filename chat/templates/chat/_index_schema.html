@@ -1,0 +1,4 @@
+<script type="application/ld+json" nonce="{{ csp_nonce }}">
+{% if category %}{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Camere","item":"{{ site_origin|escapejs }}/"},{"@type":"ListItem","position":2,"name":"{{ category_label|escapejs }}","item":"{{ canonical_url|escapejs }}"}]}
+{% else %}{"@context":"https://schema.org","@type":"WebApplication","name":"micutu","url":"{{ site_origin|escapejs }}/","applicationCategory":"CommunicationApplication","operatingSystem":"All","browserRequirements":"Un browser modern, cu JavaScript","inLanguage":"ro-RO","offers":{"@type":"Offer","price":"0","priceCurrency":"RON"},"description":"Camere de chat în română, mesaje vocale, jocuri și apeluri video de grup, direct din browser."}
+{% endif %}</script>

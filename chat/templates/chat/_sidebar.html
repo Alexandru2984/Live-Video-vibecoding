@@ -1,0 +1,24 @@
+{% load chat_ui %}<aside class="side" aria-label="Conversații">
+    <a class="brand" href="{% url 'chat:index' %}" aria-label="micutu, acasă">{% include 'chat/_mark.html' %}micutu</a>
+    <button type="button" class="side-search" data-palette>{% icon 'search' %}Caută<kbd>Ctrl K</kbd></button>
+    <nav class="side-scroll" aria-label="Camerele tale">
+        <a class="side-link" href="{% url 'chat:index' %}"{% if request.resolver_match.url_name == 'index' or request.resolver_match.url_name == 'category' %} aria-current="page"{% endif %}>{% icon 'door-open' %}<span class="name">Toate camerele</span></a>
+        <a class="side-link" href="{% url 'chat:activity' %}"{% if request.resolver_match.url_name == 'activity' %} aria-current="page"{% endif %}>{% icon 'bell' %}<span class="name">Activitate</span><span class="count" data-mentions{% if not nav.mentions %} hidden{% endif %}>{{ nav.mentions }}</span></a>
+        <h2>Camere<button type="button" class="icon-btn" data-open="#createRoom" aria-label="Cameră nouă">{% icon 'plus-lg' %}</button></h2>
+        <ul>{% for item in nav.groups %}<li><a class="side-link{% if item.unread_count %} unread{% endif %}" href="{% url 'chat:room' item.name %}" data-room="{{ item.name }}"{% if item.name == chat_room.name %} aria-current="page"{% endif %}>{% if item.is_private %}{% icon 'lock' %}{% else %}{% icon 'hash' %}{% endif %}<span class="name">{{ item.name }}</span><span class="count"{% if not item.unread_count or item.name == chat_room.name %} hidden{% endif %}>{{ item.unread_count }}</span></a></li>{% endfor %}</ul>
+        <h2>Mesaje directe<button type="button" class="icon-btn" data-open="#newDirect" aria-label="Mesaj direct nou">{% icon 'plus-lg' %}</button></h2>
+        <div id="sideDirect">{% for item in nav.direct %}<a class="side-link{% if item.unread_count %} unread{% endif %}" href="{% url 'chat:room' item.name %}" data-room="{{ item.name }}"{% if item.name == chat_room.name %} aria-current="page"{% endif %}><span class="avatar-wrap">{% avatar item.other 'small' %}{% if item.other_online %}<span class="presence-dot"><span class="sr-only">online</span></span>{% endif %}</span><span class="name">{{ item.other.username }}</span><span class="count"{% if not item.unread_count or item.name == chat_room.name %} hidden{% endif %}>{{ item.unread_count }}</span></a>{% endfor %}</div>
+    </nav>
+    <div class="side-account">
+        <button type="button" class="account-btn" id="accountBtn" popovertarget="accountMenu">{% avatar user 'small' %}<span>{{ user.username }}</span></button>
+        <button type="button" class="icon-btn" data-theme-toggle="icon" aria-label="Schimbă tema">{% icon 'moon' %}</button>
+    </div>
+</aside>
+<div id="accountMenu" popover data-anchor="#accountBtn">
+    <a class="menu-item" href="{% url 'chat:profile' %}">{% icon 'person' %}Profilul meu</a>
+    <a class="menu-item" href="{% url 'chat:security' %}">{% icon 'shield-check' %}Securitate</a>
+    <a class="menu-item" href="{% url 'chat:saved_messages' %}">{% icon 'bookmark' %}Mesaje salvate</a>
+    <a class="menu-item" href="{% url 'chat:help' %}">{% icon 'question-circle' %}Ajutor</a>
+    <hr class="menu-divider">
+    <form method="post" action="{% url 'chat:logout' %}">{% csrf_token %}<button type="submit" class="menu-item">{% icon 'box-arrow-right' %}Deconectare</button></form>
+</div>

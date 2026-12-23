@@ -267,8 +267,17 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 if not DEBUG and 'test' not in sys.argv:
     STORAGES = {
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
-        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.ManifestStaticFilesStorage'},
+        'staticfiles': {'BACKEND': 'chat.storage.ModuleStaticFilesStorage'},
     }
+
+# Processed uploads live next to the database, outside the read-only checkout. They are
+# private: the application checks room access before serving any of them.
+MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT', DATABASE_PATH.parent / 'media'))
+if not MEDIA_ROOT.is_absolute():
+    raise ImproperlyConfigured('DJANGO_MEDIA_ROOT must be an absolute path.')
+FILE_UPLOAD_PERMISSIONS = 0o600
+# Stored bytes one account may keep across all rooms.
+UPLOAD_QUOTA_BYTES = int(os.environ.get('UPLOAD_QUOTA_MB', '100')) * 1024 * 1024
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field

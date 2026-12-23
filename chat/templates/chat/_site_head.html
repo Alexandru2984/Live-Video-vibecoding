@@ -1,0 +1,10 @@
+{% load chat_ui %}<header class="site-head">
+    <a class="brand" href="{% url 'chat:index' %}" aria-label="micutu, pagina principală">{% include 'chat/_mark.html' %}micutu</a>
+    <nav aria-label="Navigare principală">
+        <a href="{% url 'chat:index' %}#camere">Camere</a>
+        <a href="{% url 'chat:help' %}">Cum merge</a>
+        <button type="button" class="icon-btn" data-theme-toggle="icon" aria-label="Schimbă tema">{% icon 'moon' %}</button>
+        <a class="btn btn-quiet" href="{% url 'chat:login' %}">Conectare</a>
+        {% if registration_open %}<a class="btn btn-primary" href="{% url 'chat:register' %}">Cont nou</a>{% endif %}
+    </nav>
+</header>

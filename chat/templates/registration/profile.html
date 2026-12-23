@@ -1,124 +1,25 @@
 {% extends 'chat/base.html' %}
-
+{% load chat_ui %}
 {% block title %}Profilul meu{% endblock %}
-
 {% block content %}
-<header class="account-heading"><h1>Locul tău.</h1><p>Profilul, preferințele și datele tale, la îndemână.</p></header>
-<div class="row justify-content-center g-4 profile-layout">
-    <div class="col-lg-5">
-        <div class="card shadow-sm">
-            <div class="card-body text-center">
-                <div class="user-avatar profile-avatar mx-auto mb-3"
-                     style="background: {{ profile.avatar_color|default:'#2855d9' }};">
-                    {{ user.username|slice:":2" }}
-                </div>
-                <h4 class="mb-1">{{ user.username }}</h4>
-                {% if profile.status_emoji or profile.status_text %}
-                    <p class="badge bg-primary-subtle text-primary-emphasis fs-6 mb-2">
-                        {{ profile.status_emoji }} {{ profile.status_text }}
-                    </p>
-                {% endif %}
-                {% if profile.bio %}
-                    <p class="text-body-secondary small mb-3">{{ profile.bio }}</p>
-                {% else %}
-                    <p class="text-body-secondary small fst-italic mb-3">Nicio descriere adăugată încă.</p>
-                {% endif %}
-                <p class="text-body-secondary small mb-3">
-                    <i class="bi bi-calendar3"></i> Membru din {{ user.date_joined|date:"d M Y" }}
-                </p>
-
-                <div class="profile-stats">
-                    <div><strong>{{ stats.messages_sent }}</strong><span>Mesaje trimise</span></div>
-                    <div><strong>{{ stats.reactions_received }}</strong><span>Reacții primite</span></div>
-                    <div><strong>{{ stats.rooms_owned }}</strong><span>Camere create</span></div>
-                    <div><strong>{{ stats.rooms_joined }}</strong><span>Camere private</span></div>
-                </div>
-
-                <div class="d-grid gap-2">
-                    <a href="{% url 'chat:account_export' %}" class="btn btn-sm btn-outline-primary">
-                        <i class="bi bi-download"></i> Exportă datele mele (JSON)
-                    </a>
-                    <a href="{% url 'chat:password_change' %}" class="btn btn-sm btn-outline-secondary">
-                        <i class="bi bi-key"></i> Schimbă parola
-                    </a>
-                    <a href="{% url 'chat:delete_account' %}" class="btn btn-sm btn-outline-danger">
-                        <i class="bi bi-trash"></i> Șterge contul
-                    </a>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-7">
-        <div class="card shadow-sm">
-            <div class="card-header bg-transparent">
-                <h2 class="mb-0">Așa te văd ceilalți.</h2>
-            </div>
-            <div class="card-body">
-                <form method="post">
-                    {% csrf_token %}
-                    <div class="row g-2 mb-3">
-                        <div class="col-sm-3">
-                            <label for="status_emoji" class="form-label">Emoji status</label>
-                            <input type="text" id="status_emoji" name="status_emoji" class="form-control text-center"
-                                   maxlength="16" placeholder="🚀" value="{{ profile.status_emoji }}">
-                        </div>
-                        <div class="col-sm-9">
-                            <label for="status_text" class="form-label">Status scurt</label>
-                            <input type="text" id="status_text" name="status_text" class="form-control"
-                                   maxlength="80" placeholder="ex: Disponibil pentru apel video" value="{{ profile.status_text }}">
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="bio" class="form-label">Despre mine</label>
-                        <textarea id="bio" name="bio" class="form-control" rows="3" maxlength="300"
-                                  placeholder="Scrie câteva cuvinte despre tine…">{{ profile.bio }}</textarea>
-                        <div class="form-text">Vizibil celorlalți utilizatori când îți deschid profilul.</div>
-                    </div>
-
-                    <div class="mb-4">
-                        <label for="avatar_color" class="form-label">Culoare avatar <small class="text-body-secondary">(opțional, format #RRGGBB)</small></label>
-                        <div class="d-flex align-items-center gap-2">
-                            <input type="color" id="avatar_color_picker" aria-label="Alege culoarea avatarului" class="form-control form-control-color"
-                                   value="{{ profile.avatar_color|default:'#2855d9' }}">
-                            <input type="text" id="avatar_color" name="avatar_color" class="form-control"
-                                   maxlength="7" placeholder="#2855d9" value="{{ profile.avatar_color }}">
-                        </div>
-                    </div>
-
-                    <div class="form-check form-switch mb-4">
-                        <input type="hidden" name="dm_preference" value="1">
-                        <input class="form-check-input" type="checkbox" name="allow_new_direct_messages" id="allowDirectMessages" {% if profile.allow_new_direct_messages %}checked{% endif %}>
-                        <label class="form-check-label" for="allowDirectMessages">Permite conversații directe noi</label>
-                        <div class="form-text">Conversațiile deja deschise rămân disponibile.</div>
-                    </div>
-                    <div class="d-flex justify-content-between align-items-center">
-                        <a href="{% url 'chat:index' %}" class="btn btn-outline-secondary">
-                            <i class="bi bi-arrow-left"></i> Înapoi la camere
-                        </a>
-                        <button type="submit" class="btn btn-brand">
-                            <i class="bi bi-check2-circle"></i> Salvează profilul
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
+<div class="page">
+<header class="page-head"><h1>{{ user.username }}</h1><p>Aici din {{ user.date_joined|date:"j F Y"|lower }}: {{ stats.messages_sent }} {{ stats.messages_sent|pluralize:"mesaj,mesaje" }}, {{ stats.reactions_received }} {{ stats.reactions_received|pluralize:"reacție primită,reacții primite" }}, {{ stats.rooms_owned }} {{ stats.rooms_owned|pluralize:"cameră,camere" }}.</p></header>
+{% include 'registration/_account_tabs.html' with tab='profile' %}
+<form method="post" enctype="multipart/form-data" class="panel">{% csrf_token %}
+    <div class="avatar-edit">{% avatar user 'large' %}<div>
+        <label class="field-label" for="avatar">Poză de profil</label><input type="file" id="avatar" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif">
+        {% if profile.avatar_key %}<label class="switch"><input type="checkbox" name="remove_avatar"><span>Șterge poza actuală</span></label>{% endif %}</div></div>
+    <div class="field-row status-row"><div class="field"><label for="status_emoji">Emoji</label><input id="status_emoji" name="status_emoji" maxlength="16" value="{{ profile.status_emoji }}"></div>
+    <div class="field"><label for="status_text">Status</label><input id="status_text" name="status_text" maxlength="80" value="{{ profile.status_text }}" placeholder="La o cafea"></div></div>
+    <div class="field"><label for="bio">Despre mine</label><textarea id="bio" name="bio" rows="3" maxlength="300" aria-describedby="bio-note">{{ profile.bio }}</textarea><p class="field-note" id="bio-note">O văd ceilalți când îți deschid profilul.</p></div>
+    <div class="field"><label for="avatar_color">Culoarea avatarului fără poză</label><input type="color" id="avatar_color" name="avatar_color" value="{{ profile.avatar_color|default:default_color }}"></div>
+    <input type="hidden" name="dm_preference" value="1">
+    <label class="switch"><input type="checkbox" name="allow_new_direct_messages"{% if not profile or profile.allow_new_direct_messages %} checked{% endif %}><span>Permite conversații directe noi<small>Cele deja deschise rămân disponibile.</small></span></label>
+    <label class="switch"><input type="checkbox" name="send_read_receipts"{% if not profile or profile.send_read_receipts %} checked{% endif %}><span>Arată când am citit<small>Doar în mesajele directe.</small></span></label>
+    <p><button type="submit" class="btn btn-primary">Salvează profilul</button></p>
+</form>
+{% if blocks %}<section class="panel"><h2>Persoane blocate</h2><ul class="rows">{% for block in blocks %}<li><span class="row-main">{{ block.blocked.username }}</span><button type="button" class="btn" data-unblock="{{ block.blocked.username }}">Deblochează</button></li>{% endfor %}</ul></section>{% endif %}
+<section class="panel"><h2>Datele mele</h2><p>Un fișier JSON cu profilul, mesajele și camerele tale.</p><a class="btn" href="{% url 'chat:account_export' %}">{% icon 'download' %}Exportă datele</a></section>
+<section class="panel mobile-only"><div class="actions"><button type="button" class="btn" data-theme-toggle="text">Schimbă tema</button><form method="post" action="{% url 'chat:logout' %}">{% csrf_token %}<button type="submit" class="btn">{% icon 'box-arrow-right' %}Deconectare</button></form></div></section>
 </div>
-{% endblock %}
-
-{% block scripts %}
-<script nonce="{{ csp_nonce }}">
-(function () {
-    const picker = document.getElementById('avatar_color_picker');
-    const input = document.getElementById('avatar_color');
-    if (picker && input) {
-        picker.addEventListener('input', function () { input.value = picker.value; });
-        input.addEventListener('input', function () {
-            if (/^#[0-9a-fA-F]{6}$/.test(input.value)) picker.value = input.value;
-        });
-    }
-})();
-</script>
 {% endblock %}

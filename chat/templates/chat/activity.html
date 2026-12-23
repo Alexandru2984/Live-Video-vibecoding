@@ -1,0 +1,14 @@
+{% extends 'chat/base.html' %}
+{% load chat_ui %}
+{% block title %}Activitate{% endblock %}
+{% block content %}
+<div class="page">
+<header class="page-head"><h1>Activitate</h1><p>Cine te-a menționat și cine ți-a răspuns.</p></header>
+<ul class="rows feed">
+    {% for entry in entries %}
+    <li{% if entry.is_new %} class="is-new"{% endif %}>{% avatar entry.message.user %}<a class="row-main" href="{% url 'chat:room' entry.message.room.name %}?m={{ entry.message_id }}"><span><strong>{{ entry.message.user.username }}</strong> {{ entry.get_kind_display }} în {{ entry.message.room.name }}</span><span class="feed-text">{{ entry.text }}</span><small>{{ entry.message.timestamp|date:"j M, H:i" }}</small></a></li>
+    {% empty %}<li class="empty"><div><h2>Încă nimic.</h2><p>Când cineva scrie @{{ user.username }} sau îți răspunde la un mesaj, apare aici.</p></div></li>{% endfor %}
+</ul>
+{% include 'chat/_pager.html' with query_prefix='' %}
+</div>
+{% endblock %}

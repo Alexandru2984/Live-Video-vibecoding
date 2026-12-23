@@ -1,15 +1,16 @@
 {% extends 'chat/base.html' %}
+{% load chat_ui %}
 {% block title %}Mesaje salvate{% endblock %}
 {% block content %}
-<header class="workspace-heading mb-4"><h1>Mesaje salvate</h1><p class="text-body-secondary">Mesajele pe care le-ai păstrat din conversațiile tale.</p></header>
-<div class="saved-list">
+<div class="page">
+<header class="page-head"><h1>Mesaje salvate</h1></header>
+{% include 'registration/_account_tabs.html' with tab='saved' %}
+<ul class="rows feed">
     {% for item in page %}
-    <article class="card account-card mb-3"><div class="card-body">
-        <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><a class="fw-semibold" href="{% url 'chat:room' item.message.room.name %}">{{ item.room_title }}</a><div class="text-body-secondary small">{{ item.message.user.username }} · {{ item.message.timestamp|date:"d M Y, H:i" }}</div></div>
-        <form method="post" action="{% url 'chat:save_message' item.message.room.name item.message.pk %}">{% csrf_token %}<input type="hidden" name="saved" value="false"><button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-bookmark-x" aria-hidden="true"></i> Elimină</button></form></div>
-        <p class="saved-message-content mt-3 mb-0">{{ item.message.content }}</p>
-    </div></article>
-    {% empty %}<div class="card account-card"><div class="card-body"><h2 class="h5">Niciun mesaj salvat.</h2><p class="text-body-secondary mb-0">Apasă pe simbolul de semn de carte dintr-o conversație pentru a păstra un mesaj aici.</p></div></div>{% endfor %}
+    <li>{% avatar item.message.user %}<a class="row-main" href="{% url 'chat:room' item.message.room.name %}?m={{ item.message.pk }}"><span><strong>{{ item.message.user.username }}</strong> în {{ item.room_title }}</span><span class="feed-text">{{ item.text }}</span><small>{{ item.message.timestamp|date:"j M Y, H:i" }}</small></a>
+        <form method="post" action="{% url 'chat:save_message' item.message.room.name item.message.pk %}">{% csrf_token %}<input type="hidden" name="saved" value="false"><button type="submit" class="icon-btn" aria-label="Elimină din salvate">{% icon 'x-lg' %}</button></form></li>
+    {% empty %}<li class="empty"><div><h2>Nimic salvat.</h2><p>Din meniul unui mesaj alegi „Salvează mesajul” și îl găsești aici, doar tu.</p></div></li>{% endfor %}
+</ul>
+{% include 'chat/_pager.html' with query_prefix='' %}
 </div>
-{% if page.has_other_pages %}<nav class="d-flex align-items-center gap-3" aria-label="Pagini de mesaje salvate">{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}" class="btn btn-outline-secondary">Înapoi</a>{% endif %}<span>Pagina {{ page.number }} din {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?page={{ page.next_page_number }}" class="btn btn-outline-secondary">Următoarea</a>{% endif %}</nav>{% endif %}
 {% endblock %}

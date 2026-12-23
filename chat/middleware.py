@@ -79,7 +79,11 @@ class ContentSecurityPolicyMiddleware:
             # "Origin: null" with the form, which CSRF protection rejects.
             response['Referrer-Policy'] = 'same-origin'
             response['X-Robots-Tag'] = 'noindex, nofollow'
-        if is_invite or (getattr(request, 'user', None) and request.user.is_authenticated):
+        browser_cache = getattr(response, 'browser_cache_seconds', None)
+        if browser_cache:
+            patch_cache_control(response, private=True, max_age=browser_cache, immutable=True)
+            patch_vary_headers(response, ('Cookie',))
+        elif is_invite or (getattr(request, 'user', None) and request.user.is_authenticated):
             # Authenticated lobby/API responses can include private rooms and TURN credentials.
             patch_cache_control(response, private=True, no_store=True, max_age=0)
             patch_vary_headers(response, ('Cookie',))
@@ -93,7 +97,9 @@ class ContentSecurityPolicyMiddleware:
         return '; '.join([
             "default-src 'self'",
             f"script-src 'self' 'nonce-{nonce}'",
-            "style-src 'self' 'unsafe-inline'",
+            "style-src 'self'",
+            "worker-src 'self'",
+            "manifest-src 'self'",
             "font-src 'self'",
             "img-src 'self' data: blob:",
             "media-src 'self' blob: mediastream:",

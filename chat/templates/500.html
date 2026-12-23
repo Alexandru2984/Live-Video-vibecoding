@@ -1,19 +1,13 @@
 <!DOCTYPE html>
-{# Standalone on purpose: the 500 handler renders without context processors,
-   so anything needing csp_nonce/request (like base.html's scripts) breaks. #}
+{# Standalone on purpose: the 500 handler renders without context processors. #}
 <html lang="ro">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Eroare de server · micutu</title>
-    <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
     <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
-    <main class="container error-page">
-        <span class="error-code" aria-hidden="true">500.</span>
-        <h1>Ceva n-a mers bine</h1>
-        <p>Eroare temporară de server. <a href="/">Încearcă din nou</a>.</p>
-    </main>
+    <main class="public-main error-page"><h1>S-a ars o siguranță.</h1><p>E o problemă la noi, nu la tine. Încearcă din nou peste câteva clipe.</p><a class="btn btn-primary" href="/">Reîncarcă</a></main>
 </body>
 </html>

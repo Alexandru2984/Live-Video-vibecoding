@@ -1,9 +1,10 @@
 {
   "name": "micutu-chat-vendor-assets",
   "private": true,
-  "description": "Pinned sources for the self-hosted browser assets",
+  "description": "Pinned sources for the self-hosted icons and fonts",
   "dependencies": {
-    "bootstrap": "5.3.9",
+    "@fontsource-variable/sofia-sans": "5.3.1",
+    "@fontsource-variable/sofia-sans-condensed": "5.3.1",
     "bootstrap-icons": "1.11.3"
   }
 }

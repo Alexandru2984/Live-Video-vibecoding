@@ -1,17 +1,22 @@
 {% extends 'chat/base.html' %}
-{% block title %}{{ chat_room.name }} — Cameră de chat publică{% endblock %}
-{% block meta_description %}Intră în camera publică {{ chat_room.name }} pe micutu. {{ chat_room.description|default:'Conversații în timp real, mesaje și apeluri video.'|truncatechars:125 }}{% endblock %}
-{% block og_title %}{{ chat_room.name }} — Cameră de chat publică{% endblock %}
-{% block og_description %}{{ chat_room.description|default:'Conversații, mesaj instant și apeluri video în grup.'|truncatechars:150 }}{% endblock %}
-{% block twitter_title %}{{ chat_room.name }} — micutu chat{% endblock %}
-{% block seo_head %}{% endblock %}
+{% load static chat_ui %}
+{% block title %}{{ chat_room.name }}, cameră de chat{% endblock %}
+{% block meta_description %}Intră în camera publică {{ chat_room.name }} pe micutu. {{ chat_room.description|default:'Conversații live, mesaje vocale și apeluri video de grup.'|truncatechars:120 }}{% endblock %}
+{% block og_title %}{{ chat_room.name }} pe micutu{% endblock %}
+{% block og_description %}{{ chat_room.description|default:'O cameră deschisă tuturor. Intră și spune salut.'|truncatechars:150 }}{% endblock %}
+{% block seo_head %}<script type="application/ld+json" nonce="{{ csp_nonce }}">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Camere","item":"{{ site_origin|escapejs }}/"},{"@type":"ListItem","position":2,"name":"{{ chat_room.get_category_display|escapejs }}","item":"{{ site_origin|escapejs }}{% url 'chat:category' chat_room.category %}"},{"@type":"ListItem","position":3,"name":"{{ chat_room.name|escapejs }}","item":"{{ canonical_url|escapejs }}"}]}</script>{% endblock %}
+{% block extra_head %}<link href="{% static 'css/home.css' %}" rel="stylesheet">{% endblock %}
+{% block main_class %}home{% endblock %}
 {% block content %}
-<article class="public-room-preview">
-    <a class="text-decoration-none" href="{% url 'chat:index' %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Explorează camerele</a>
-    <div class="preview-main mt-4"><span class="preview-room-icon" aria-hidden="true"><i class="bi bi-hash"></i></span><div><h1>{{ chat_room.name }}</h1><p class="text-body-secondary mb-0">Cameră publică</p></div></div>
-    {% if chat_room.description %}<p class="preview-description">{{ chat_room.description }}</p>{% endif %}
-    {% if chat_room.topic %}<p class="text-body-secondary">Subiect: {{ chat_room.topic }}</p>{% endif %}
-    <p>Conectează-te pentru a trimite mesaje, a participa la conversație sau a intra într-un apel de grup.</p>
-    <div class="d-flex flex-wrap gap-2"><a class="btn btn-brand" href="{% url 'chat:login' %}?next={{ request.path|urlencode }}">Intră în conversație</a>{% if registration_open %}<a class="btn btn-outline-secondary" href="{% url 'chat:register' %}?next={{ request.path|urlencode }}">Creează un cont</a>{% endif %}</div>
-</article>
+<section class="doorway">
+    <div class="door{% if online_count %} lit{% endif %}" aria-hidden="true"></div>
+    <div>
+        <h1>{{ chat_room.name }}</h1>
+        <p class="lead">{{ chat_room.description|default:'O cameră deschisă tuturor.' }}</p>
+        {% if chat_room.topic %}<p>Acum se vorbește despre: <strong>{{ chat_room.topic }}</strong></p>{% endif %}
+        <p>{% if online_count %}{{ online_count }} {{ online_count|pluralize:"om e înăuntru,oameni sunt înăuntru" }}.{% else %}Nu e nimeni înăuntru acum. Poți fi primul.{% endif %} Categorie: <a href="{% url 'chat:category' chat_room.category %}">{{ chat_room.get_category_display }}</a>.</p>
+        <div class="actions"><a class="btn btn-primary btn-large" href="{% url 'chat:login' %}?next={{ request.path|urlencode }}">Intră în conversație</a>{% if registration_open %}<a class="btn btn-large btn-plain" href="{% url 'chat:register' %}?next={{ request.path|urlencode }}">Creează un cont</a>{% endif %}</div>
+    </div>
+</section>
+{% if related %}<section class="block" aria-labelledby="related-title"><div class="block-head"><h2 id="related-title">Pe același palier</h2></div><ul class="windows">{% for room in related %}{% include 'chat/_window.html' %}{% endfor %}</ul></section>{% endif %}
 {% endblock %}

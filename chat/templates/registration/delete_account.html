@@ -1,34 +1,11 @@
 {% extends 'chat/base.html' %}
 {% block title %}Șterge contul{% endblock %}
 {% block content %}
-<section class="card account-card"><div class="card-body">
-<h1>Șterge contul</h1><p class="text-body-secondary mb-4">Tu ai controlul asupra datelor tale.</p>
-
-                <p>
-                    Contul <strong>{{ user.username }}</strong> și <strong>toate mesajele tale</strong>
-                    vor fi șterse definitiv. Această acțiune nu poate fi anulată.
-                </p>
-
-                {% if error %}
-                    <div class="alert alert-danger py-2">{{ error }}</div>
-                {% endif %}
-
-                <form method="post">
-                    {% csrf_token %}
-                    <div class="mb-3">
-                        <label for="confirm-password" class="form-label">
-                            <i class="bi bi-lock"></i> Confirmă cu parola ta
-                        </label>
-                        <input type="password" class="form-control" name="password"
-                               id="confirm-password" autocomplete="current-password" required>
-                    </div>
-                    <div class="d-grid gap-2">
-                        <button type="submit" class="btn btn-danger">
-                            <i class="bi bi-trash"></i> Șterge definitiv contul
-                        </button>
-                        <a href="{% url 'chat:index' %}" class="btn btn-outline-secondary">Renunță</a>
-                    </div>
-                </form>
-
-</div></section>
+<div class="page"><header class="page-head"><h1>Șterge contul</h1></header>
+<p>Contul <strong>{{ user.username }}</strong>, mesajele și fișierele tale dispar definitiv. Camerele tale publice trec la un moderator, dacă au unul.</p>
+{% if error %}<p class="note note-error" role="alert">{{ error }}</p>{% endif %}
+<form method="post">{% csrf_token %}
+    <div class="field narrow"><label for="confirm-password">Confirmă cu parola ta</label><input type="password" name="password" id="confirm-password" autocomplete="current-password" required></div>
+    <div class="actions"><button type="submit" class="btn btn-danger">Șterge definitiv contul</button><a href="{% url 'chat:security' %}" class="btn">Renunță</a></div>
+</form></div>
 {% endblock %}

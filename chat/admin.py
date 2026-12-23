@@ -1,5 +1,7 @@
 from django.contrib import admin
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from .account_views import staff_has_permission, staff_login
 from .models import (
     ChatRoom, Message, MessageReaction, MessageReport, ModerationEntry, Poll, PollOption,
@@ -70,12 +72,20 @@ class MessageReportAdmin(admin.ModelAdmin):
     search_fields = ('reported_username', 'room_name', 'message_text')
     readonly_fields = (
         'room', 'room_name', 'message', 'message_text', 'reported_user', 'reported_username',
-        'reporter', 'category', 'details', 'created_at',
+        'reporter', 'category', 'details', 'evidence', 'created_at',
     )
+    exclude = ('attachment_key',)
     actions = ['resolve_reports']
 
     def has_add_permission(self, request):
         return False
+
+    @admin.display(description='Fișier raportat')
+    def evidence(self, report):
+        if not report.attachment_key:
+            return '-'
+        return format_html('<a href="{}">Deschide fișierul</a>',
+                           reverse('chat:report_evidence', args=[report.pk]))
 
     @admin.action(description='Mark selected reports as resolved')
     def resolve_reports(self, request, queryset):

@@ -1,0 +1,6 @@
+{% load chat_ui %}{% with page_name=request.resolver_match.url_name %}<nav class="tabbar" aria-label="Navigare">
+    <a href="{% url 'chat:index' %}"{% if page_name == 'index' and kind != 'direct' %} aria-current="page"{% endif %}>{% icon 'door-open' %}Camere</a>
+    <a href="{% url 'chat:index' %}?kind=direct"{% if kind == 'direct' %} aria-current="page"{% endif %}>{% icon 'chat-left-text' %}Mesaje<span class="count" id="tabUnread"{% if not nav.unread_direct %} hidden{% endif %}>{{ nav.unread_direct }}</span></a>
+    <a href="{% url 'chat:activity' %}"{% if page_name == 'activity' %} aria-current="page"{% endif %}>{% icon 'bell' %}Activitate<span class="count" data-mentions{% if not nav.mentions %} hidden{% endif %}>{{ nav.mentions }}</span></a>
+    <a href="{% url 'chat:profile' %}"{% if page_name == 'profile' or page_name == 'security' or page_name == 'saved_messages' %} aria-current="page"{% endif %}>{% icon 'person' %}Cont</a>
+</nav>{% endwith %}

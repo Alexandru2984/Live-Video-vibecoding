@@ -1,15 +1,14 @@
 {% extends 'chat/base.html' %}
-{% block title %}Cum funcționează chatul live și apelurile video{% endblock %}
-{% block meta_description %}Află cum creezi o cameră de chat, inviți prieteni și pornești un apel video sau vocal direct din browser cu micutu.{% endblock %}
-{% block og_title %}Cum folosești micutu chat{% endblock %}
-{% block seo_head %}{% endblock %}
+{% block title %}Cum funcționează camerele de chat și apelurile video{% endblock %}
+{% block meta_description %}Cum intri într-o cameră, cum îți faci una privată, cum pornești un apel video de grup și cum moderezi o conversație pe micutu.{% endblock %}
+{% block og_title %}Cum merge micutu{% endblock %}
+{% block seo_head %}<script type="application/ld+json" nonce="{{ csp_nonce }}">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{% for question, answer in faq %}{"@type":"Question","name":"{{ question|escapejs }}","acceptedAnswer":{"@type":"Answer","text":"{{ answer|escapejs }}"}}{% if not forloop.last %},{% endif %}{% endfor %}]}</script>{% endblock %}
 {% block content %}
-<article class="information-page">
-    <h1>Cum folosești micutu chat</h1><p class="lead">Conversații scrise, apeluri video de grup și camere private, direct din browser.</p>
-    <section><h2>Intră într-o cameră</h2><p>Deschide directorul de camere publice și conectează-te. Poți răspunde la mesaje, reacționa cu emoji și salva mesajele importante. Camerele private au nevoie de o invitație.</p><a href="{% url 'chat:index' %}">Explorează camerele</a></section>
-    <section><h2>Creează o cameră privată</h2><p>După conectare, alege un nume în secțiunea Cameră nouă și activează opțiunea Doar cu invitație. Din cameră poți copia linkul de invitație, revoca linkurile vechi și elimina membri.</p></section>
-    <section><h2>Pornește un apel video sau vocal</h2><p>Într-o cameră, alege Intră în apel sau Doar voce. Browserul îți va solicita accesul la microfon și, dacă ai ales video, la cameră. Poți opri microfonul, camera sau părăsi apelul oricând.</p></section>
-    <section><h2>Ține evidența conversațiilor</h2><p>Marchează camerele favorite, folosește filtrul Necitite pentru conversațiile urmărite și salvează mesaje cu semnul de carte. Pentru spam sau hărțuire, poți raporta un mesaj moderatorilor.</p></section>
-    <a class="btn btn-brand mt-3" href="{% url 'chat:index' %}">Mergi la camere</a>
+<article class="prose">
+    <h1>Cum merge micutu</h1>
+    {% for question, answer in faq %}<section><h2>{{ question }}</h2><p>{{ answer }}</p></section>{% endfor %}
+    <section><h2>Comenzi și formatare</h2>
+        <ul><li><code>/roll 2d6</code>, <code>/flip</code>, <code>/oracol întrebare</code> și <code>/alege a, b</code>: rezultatul îl dă serverul, deci nimeni nu îl poate inventa.</li><li><code>/xo</code> și <code>/4</code> pornesc un joc, <code>/sondaj</code> un sondaj.</li><li><code>**îngroșat**</code>, <code>*înclinat*</code>, <code>~~tăiat~~</code>, <code>||ascuns||</code>, <code>&gt; citat</code> și cod între <code>`</code>.</li><li><kbd>Ctrl</kbd> + <kbd>K</kbd> sare la altă cameră, <kbd>Shift</kbd> + <kbd>Enter</kbd> trece pe rândul următor, iar săgeata în sus îți editează ultimul mesaj.</li></ul></section>
+    <p><a class="btn btn-primary" href="{% url 'chat:index' %}">Mergi la camere</a></p>
 </article>
 {% endblock %}

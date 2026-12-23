@@ -1,10 +1,16 @@
 from django.urls import path
-from . import account_views, moderation, views
+from . import account_views, moderation, uploads, views
 
 app_name = 'chat'
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('camere/<slug:category>/', views.index, name='category'),
+    path('quick/', views.quick_rooms, name='quick_rooms'),
+    path('activity/', views.activity, name='activity'),
+    path('files/<str:key>/', uploads.attachment_file, name='attachment'),
+    path('avatars/<str:key>/', uploads.avatar_file, name='avatar'),
+    path('reports/<str:report_id>/file/', uploads.report_evidence, name='report_evidence'),
     path('help/', views.help_page, name='help'),
     path('privacy/', views.privacy_page, name='privacy'),
     path('robots.txt', views.robots_txt, name='robots_txt'),
@@ -21,6 +27,7 @@ urlpatterns = [
     path('room/<str:room_name>/favorite/', views.room_favorite, name='room_favorite'),
     path('room/<str:room_name>/read/', views.room_read, name='room_read'),
     path('room/<str:room_name>/messages/', views.room_messages, name='room_messages'),
+    path('room/<str:room_name>/upload/', uploads.room_upload, name='room_upload'),
     path('room/<str:room_name>/search/', views.room_search, name='room_search'),
     path('room/<str:room_name>/invite/', views.room_invite, name='room_invite'),
     path(

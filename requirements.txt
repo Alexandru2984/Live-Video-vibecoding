@@ -6,6 +6,8 @@ channels-redis==4.3.0
 daphne==4.2.3
 redis==7.4.0
 asgiref==3.11.1
+# Decodes and re-encodes uploaded images, which removes location metadata.
+pillow==13.0.0
 # TOTP second factor and locally rendered QR codes (enrolment, invitations).
 pyotp==2.12.5
 segno==1.6.6

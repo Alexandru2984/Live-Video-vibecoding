@@ -6,8 +6,10 @@ import logging
 import re
 import secrets
 import time
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape as xml_escape
 
+import segno
 from django.conf import settings
 from django.contrib import messages as flash
 from django.contrib.auth import get_user_model
@@ -19,23 +21,25 @@ from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import connections
 from django.db import transaction
-from django.db.models import BigIntegerField, Count, Exists, F, Max, OuterRef, Q, Subquery, Value
+from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import content_disposition_header
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
-from .consumers import _presence_list
+from .consumers import _call_count, _presence_list
+from .directory import own_rooms, search_rooms, with_activity
 from .groups import notify_room, room_group_name
-from .moderation import SLOW_MODE_CHOICES, log_moderation
+from .moderation import DURATIONS, SLOW_MODE_CHOICES, log_moderation
 from .models import (
-    ALLOWED_REACTIONS, ChatRoom, Message, MessageReport, RoomPreference,
-    RoomSanction, SavedMessage, UserBlock, UserProfile,
+    ALLOWED_REACTIONS, Attachment, ChatRoom, Message, MessageReport, Notification, RoomCategory,
+    RoomPreference, RoomSanction, SavedMessage, UserBlock, UserProfile,
 )
 from .security import bump_rate as _bump_rate, parse_id, valid_text
+from .serializers import person, room_messages as room_messages_for, serialize_message
 
 logger = logging.getLogger(__name__)
 
@@ -51,69 +55,48 @@ INVITE_MAX_AGE = 7 * 24 * 3600  # seconds
 ROOM_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
 
 
-def _serialize_message(m):
-    return {
-        'id': m.id,
-        'username': m.user.username,
-        'message': m.content,
-        'timestamp': timezone.localtime(m.timestamp).strftime('%H:%M'),
-        'iso': timezone.localtime(m.timestamp).isoformat(),
-        'edited': m.edited_at is not None,
-        'edited_iso': timezone.localtime(m.edited_at).isoformat() if m.edited_at else None,
-        'is_pinned': m.is_pinned,
-        'reply_to': m.serialize_reply(),
-        'reactions': m.serialize_reactions(),
-        'is_saved': getattr(m, 'is_saved', False),
-    }
-
-
-def index(request):
+def index(request, category=None):
     """Server-filtered room directory with per-account favorites and unread counts."""
-    rooms = ChatRoom.objects.visible_to(request.user)
+    rooms = with_activity(ChatRoom.objects.visible_to(request.user), request.user)
     query = request.GET.get('q', '').strip()[:100]
     kind = request.GET.get('kind', 'all')
+    if category is not None:
+        if category not in RoomCategory.values:
+            raise Http404
+        rooms = rooms.filter(category=category, dm_user_low__isnull=True)
     if query:
-        rooms = rooms.filter(
-            Q(name__icontains=query) | Q(description__icontains=query) | Q(topic__icontains=query)
-            | Q(dm_user_low__username__icontains=query) | Q(dm_user_high__username__icontains=query)
-        )
+        rooms = search_rooms(rooms, query)
     filters = {'all': Q()}
+    order = [F('last_activity').desc(nulls_last=True), '-created_at', '-pk']
     if request.user.is_authenticated:
         filters.update({
             'public': Q(is_private=False),
             'private': Q(is_private=True, dm_user_low__isnull=True),
-        })
-    order = ['-last_activity', '-created_at', '-pk']
-    if request.user.is_authenticated:
-        preferences = RoomPreference.objects.filter(user=request.user, room=OuterRef('pk'))
-        rooms = rooms.annotate(
-            is_favorite=Exists(preferences.filter(is_favorite=True)),
-            has_preference=Exists(preferences),
-            last_read_id=Coalesce(
-                Subquery(preferences.values('last_read_id')[:1]), Value(0),
-                output_field=BigIntegerField(),
-            ),
-        ).annotate(unread_count=Count('messages', filter=(
-            Q(messages__id__gt=F('last_read_id')) & ~Q(messages__user=request.user)
-            & (Q(has_preference=True) | Q(dm_user_low__isnull=False))
-        ), distinct=True))
-        filters.update({
-            'mine': Q(owner=request.user), 'direct': Q(dm_user_low__isnull=False),
+            'mine': Q(owner=request.user, dm_user_low__isnull=True),
+            'direct': Q(dm_user_low__isnull=False),
             'favorites': Q(is_favorite=True), 'unread': Q(unread_count__gt=0),
         })
         order.insert(0, '-is_favorite')
     if kind not in filters:
         kind = 'all'
-    rooms = rooms.filter(filters[kind]).select_related('owner', 'dm_user_low', 'dm_user_high')
-    rooms = rooms.annotate(
-        message_count=Count('messages', distinct=True), last_activity=Max('messages__timestamp'),
-    ).order_by(*order)
+    rooms = rooms.filter(filters[kind]).select_related(
+        'owner', 'dm_user_low__profile', 'dm_user_high__profile').order_by(*order)
     page = Paginator(rooms, 24).get_page(request.GET.get('page'))
     for r in page.object_list:
         r.display_name = r.display_name_for(request.user)
         r.online_count = len(_presence_list(room_group_name(r.pk)))
+        r.call_count = _call_count(room_group_name(r.pk))
+        if r.is_direct:
+            r.other = r.other_participant(request.user)
     return render(request, 'chat/index.html', {
         'rooms': page.object_list, 'page': page, 'query': query, 'kind': kind,
+        'pager_prefix': ''.join(
+            f'{urlencode({key: value})}&' for key, value, default in (
+                ('kind', kind, 'all'), ('q', query, '')) if value != default),
+        'category': category,
+        'category_label': RoomCategory(category).label if category else '',
+        'categories': RoomCategory.choices,
+        'people_online': sum(r.online_count for r in page.object_list),
         'registration_open': settings.ALLOW_REGISTRATION,
         'room_filters': [(key, label) for key, label in (
             ('all', 'Toate'), ('favorites', 'Favorite'), ('unread', 'Necitite'),
@@ -121,6 +104,43 @@ def index(request):
             ('mine', 'Create de mine'),
         ) if key in filters],
     })
+
+
+@login_required
+@require_safe
+def quick_rooms(request):
+    """Rooms for the keyboard switcher."""
+    if _bump_rate(f'quick-rooms:{request.user.pk}', 60) > 120:
+        return JsonResponse({'error': 'Prea multe căutări.'}, status=429)
+    query = request.GET.get('q', '').strip()[:100]
+    rooms = ChatRoom.objects.visible_to(request.user).select_related('dm_user_low', 'dm_user_high')
+    rooms = search_rooms(rooms, query).order_by('-pk') if query else own_rooms(request.user)
+    return JsonResponse({'rooms': [
+        {'name': room.name, 'title': room.display_name_for(request.user),
+         'direct': room.is_direct, 'private': room.is_private,
+         'url': reverse('chat:room', args=[room.name])}
+        for room in rooms[:12]
+    ]})
+
+
+@login_required
+@require_safe
+def activity(request):
+    """Mentions and replies; opening the page marks the listed ones as read."""
+    entries = Notification.objects.filter(
+        user=request.user, message__room__in=ChatRoom.objects.visible_to(request.user),
+    ).select_related('message__user__profile', 'message__room')
+    page = Paginator(entries, 30).get_page(request.GET.get('page'))
+    entries = list(page.object_list)
+    for entry in entries:
+        entry.text = entry.message.summary(240)
+        entry.is_new = entry.read_at is None
+    # Also clears entries of rooms the account can no longer open, which are never listed.
+    Notification.objects.filter(user=request.user, read_at__isnull=True).filter(
+        Q(pk__in=[entry.pk for entry in entries])
+        | ~Q(message__room__in=ChatRoom.objects.visible_to(request.user))
+    ).update(read_at=timezone.now())
+    return render(request, 'chat/activity.html', {'entries': entries, 'page': page})
 
 
 @login_required
@@ -151,9 +171,18 @@ def room_read(request, room_name):
     if message_id is None or (message_id and not chat_room.messages.filter(pk=message_id).exists()):
         return JsonResponse({'error': 'invalid message'}, status=400)
     preference, _ = RoomPreference.objects.get_or_create(user=request.user, room=chat_room)
-    RoomPreference.objects.filter(pk=preference.pk, last_read_id__lt=message_id).update(
-        last_read_id=message_id,
-    )
+    advanced = RoomPreference.objects.filter(
+        pk=preference.pk, last_read_id__lt=message_id,
+    ).update(last_read_id=message_id)
+    Notification.objects.filter(
+        user=request.user, message__room=chat_room, message__lte=message_id, read_at__isnull=True,
+    ).update(read_at=timezone.now())
+    if advanced and chat_room.is_direct and not UserProfile.objects.filter(
+        user=request.user, send_read_receipts=False,
+    ).exists():
+        notify_room(chat_room.pk, {
+            'type': 'read_receipt', 'username': request.user.username, 'id': message_id,
+        })
     return JsonResponse({'success': True})
 
 
@@ -164,59 +193,74 @@ def room(request, room_name):
         public_room = ChatRoom.objects.filter(name=room_name, is_private=False).first()
         if public_room is None:
             return redirect_to_login(request.get_full_path())
-        return render(request, 'chat/room_preview.html', {'chat_room': public_room})
-    chat_room = get_object_or_404(
-        ChatRoom.objects.select_related('dm_user_low', 'dm_user_high'), name=room_name,
-    )
-    if not chat_room.can_access(request.user):
-        flash.error(request, 'Camera este privată. Ai nevoie de o invitație.')
+        related = with_activity(ChatRoom.objects.filter(
+            is_private=False, category=public_room.category,
+        ).exclude(pk=public_room.pk), request.user).order_by('-message_count', '-pk')[:4]
+        return render(request, 'chat/room_preview.html', {
+            'chat_room': public_room, 'related': related,
+            'online_count': len(_presence_list(room_group_name(public_room.pk))),
+        })
+    chat_room = ChatRoom.objects.visible_to(request.user).select_related(
+        'owner', 'dm_user_low__profile', 'dm_user_high__profile').filter(name=room_name).first()
+    if chat_room is None:
+        # The same answer whether the room is private or missing.
+        flash.error(request, 'Camera nu există sau ai nevoie de o invitație.')
         return redirect('chat:index')
-    # Last page of messages, returned oldest-first for display.
-    messages = list(
-        chat_room.messages
-        .annotate(is_saved=Exists(SavedMessage.objects.filter(
-            user=request.user, message=OuterRef('pk'),
-        )))
-        .select_related('user', 'reply_to__user')
-        .prefetch_related('reactions__user')
-        .order_by('-id')[:HISTORY_PAGE_SIZE]
-    )
-    messages.reverse()
-    for m in messages:
-        m.reactions_data = m.serialize_reactions()
-        m.reactions_json = json.dumps(m.reactions_data)
-
-    pinned_messages = list(
-        chat_room.messages.filter(is_pinned=True)
-        .select_related('user')
-        .order_by('-id')[:15]
-    )
-    room_members = []
-    if chat_room.is_private and chat_room.owner_id == request.user.id:
-        room_members = list(
-            chat_room.members.exclude(pk=request.user.pk).order_by('username')
-        )
-
-    room_polls = [
-        p.serialize()
-        for p in chat_room.polls
-        .select_related('creator')
-        .prefetch_related('options__votes__user')[:5]
-    ]
-
+    messages = list(room_messages_for(chat_room, request.user).order_by(
+        '-id')[:HISTORY_PAGE_SIZE + 1])
+    has_more = len(messages) > HISTORY_PAGE_SIZE
+    messages = messages[:HISTORY_PAGE_SIZE][::-1]
     preference = RoomPreference.objects.filter(user=request.user, room=chat_room).first()
+    can_moderate = chat_room.can_moderate(request.user)
+    is_owner = chat_room.owner_id == request.user.pk
+    other, other_read = None, 0
+    if chat_room.is_direct:
+        other = chat_room.other_participant(request.user)
+        if not UserProfile.objects.filter(user=other, send_read_receipts=False).exists():
+            other_read = RoomPreference.objects.filter(user=other, room=chat_room).values_list(
+                'last_read_id', flat=True).first() or 0
+    title = chat_room.display_name_for(request.user)
+    polls = chat_room.polls.filter(is_closed=False).select_related('creator').prefetch_related(
+        'options__votes__user')[:10]
     return render(request, 'chat/room.html', {
-        'preference': preference,
-        'report_categories': MessageReport.Category.choices,
-        'can_moderate': chat_room.can_moderate(request.user),
-        'room_name': room_name,
-        'room_title': chat_room.display_name_for(request.user),
         'chat_room': chat_room,
+        'room_title': other.username if other else title,
+        'other': other,
+        'preference': preference,
+        'is_owner': is_owner and not chat_room.is_direct,
+        'can_moderate': can_moderate,
+        'can_leave': chat_room.is_private and not chat_room.is_direct and not is_owner,
+        'report_categories': MessageReport.Category.choices,
+        'categories': RoomCategory.choices,
+        'durations': DURATIONS.items(),
+        'slow_modes': SLOW_MODE_CHOICES,
         'chat_messages': messages,
-        'pinned_messages': pinned_messages,
-        'room_members': room_members,
-        'allowed_reactions': ALLOWED_REACTIONS,
-        'room_polls': room_polls,
+        'room_polls': [poll.serialize() for poll in polls],
+        'config': {
+            'room': chat_room.name,
+            'title': title,
+            'me': {'name': request.user.username, **person(request.user)},
+            'direct': chat_room.is_direct,
+            'private': chat_room.is_private,
+            'canModerate': can_moderate,
+            'canPin': can_moderate or chat_room.is_direct,
+            'isOwner': is_owner,
+            'topic': chat_room.topic,
+            'description': chat_room.description,
+            'reactions': ALLOWED_REACTIONS,
+            'messages': [serialize_message(message) for message in messages],
+            'hasMore': has_more,
+            'pinned': [
+                {'id': message.pk, 'username': message.user.username,
+                 'message': message.summary(180)}
+                for message in chat_room.messages.filter(
+                    is_pinned=True).select_related('user').order_by('-id')[:15]
+            ],
+            'lastRead': preference.last_read_id if preference else -1,
+            'otherRead': other_read,
+            'blocked': list(UserBlock.objects.filter(blocker=request.user).values_list(
+                'blocked__username', flat=True)),
+        },
     })
 
 
@@ -227,41 +271,47 @@ def room_messages(request, room_name):
     ?before=<id>: page of messages older than <id> (infinite scroll upwards).
     ?after=<id>:  messages newer than <id>, oldest-first (reconnect catch-up;
                   repeat with the newest received id while has_more is true).
+    ?around=<id>: a page centred on <id>, for links to an older message.
     """
     if _bump_rate(f'room-history:{request.user.pk}', 60) > 240:
         return JsonResponse({'error': 'Prea multe solicitări.'}, status=429)
     chat_room = get_object_or_404(ChatRoom, name=room_name)
     if not chat_room.can_access(request.user):
         return JsonResponse({'error': 'forbidden'}, status=403)
-    qs = (
-        chat_room.messages
-        .annotate(is_saved=Exists(SavedMessage.objects.filter(
-            user=request.user, message=OuterRef('pk'),
-        )))
-        .select_related('user', 'reply_to__user')
-        .prefetch_related('reactions__user')
-    )
+    messages = room_messages_for(chat_room, request.user)
 
-    raw_after = request.GET.get('after')
-    after = 0 if raw_after == '0' else parse_id(raw_after)
-    before = parse_id(request.GET.get('before'))
-    if ('after' in request.GET and after is None) or ('before' in request.GET and before is None):
-        return JsonResponse({'error': 'invalid cursor'}, status=400)
-    if after is not None:
-        page = list(qs.filter(id__gt=after).order_by('id')[:HISTORY_PAGE_SIZE + 1])
-        has_more = len(page) > HISTORY_PAGE_SIZE
-        page = page[:HISTORY_PAGE_SIZE]
+    cursors = {}
+    for name in ('after', 'before', 'around'):
+        if name in request.GET:
+            raw = request.GET[name]
+            cursors[name] = 0 if name == 'after' and raw == '0' else parse_id(raw)
+            if cursors[name] is None:
+                return JsonResponse({'error': 'invalid cursor'}, status=400)
+
+    def older(before, size):
+        page = messages if before is None else messages.filter(id__lt=before)
+        page = list(page.order_by('-id')[:size + 1])
+        return page[:size][::-1], len(page) > size
+
+    def newer(after, size):
+        page = list(messages.filter(id__gt=after).order_by('id')[:size + 1])
+        return page[:size], len(page) > size
+
+    if 'after' in cursors:
+        page, has_more = newer(cursors['after'], HISTORY_PAGE_SIZE)
+    elif 'around' in cursors:
+        half = HISTORY_PAGE_SIZE // 2
+        before, has_more = older(cursors['around'] + 1, half)
+        after, has_newer = newer(cursors['around'], half)
+        return JsonResponse({
+            'messages': [serialize_message(message) for message in before + after],
+            'has_more': has_more, 'has_newer': has_newer,
+        })
     else:
-        newest_first = qs.order_by('-id')
-        if before is not None:
-            newest_first = newest_first.filter(id__lt=before)
-        page = list(newest_first[:HISTORY_PAGE_SIZE + 1])
-        has_more = len(page) > HISTORY_PAGE_SIZE
-        page = page[:HISTORY_PAGE_SIZE]
-        page.reverse()
-
-    data = [_serialize_message(m) for m in page]
-    return JsonResponse({'messages': data, 'has_more': has_more})
+        page, has_more = older(cursors.get('before'), HISTORY_PAGE_SIZE)
+    return JsonResponse({
+        'messages': [serialize_message(message) for message in page], 'has_more': has_more,
+    })
 
 
 @login_required
@@ -275,17 +325,10 @@ def room_search(request, room_name):
     query = (request.GET.get('q') or '').strip()
     if len(query) < 2 or len(query) > 100:
         return JsonResponse({'messages': []})
-    matches = list(
-        chat_room.messages
-        .annotate(is_saved=Exists(SavedMessage.objects.filter(
-            user=request.user, message=OuterRef('pk'),
-        )))
-        .select_related('user', 'reply_to__user')
-        .prefetch_related('reactions__user')
-        .filter(Q(content__icontains=query) | Q(user__username__icontains=query))
-        .order_by('-id')[:HISTORY_PAGE_SIZE]
-    )
-    return JsonResponse({'messages': [_serialize_message(m) for m in matches]})
+    matches = room_messages_for(chat_room, request.user).filter(
+        Q(content__icontains=query) | Q(user__username__icontains=query),
+    ).order_by('-id')[:HISTORY_PAGE_SIZE]
+    return JsonResponse({'messages': [serialize_message(message) for message in matches]})
 
 
 @login_required
@@ -317,6 +360,7 @@ def saved_messages(request):
                      'message__room__dm_user_high')
     page = Paginator(bookmarks, 24).get_page(request.GET.get('page'))
     for bookmark in page.object_list:
+        bookmark.text = bookmark.message.summary(2000)
         bookmark.room_title = bookmark.message.room.display_name_for(request.user)
     return render(request, 'registration/saved_messages.html', {'page': page})
 
@@ -341,6 +385,8 @@ def report_message(request, room_name, message_id):
             'room': chat_room, 'category': category, 'details': details,
             'reported_user': message.user, 'reported_username': message.user.username,
             'room_name': chat_room.name, 'message_text': message.content,
+            'attachment_key': Attachment.objects.filter(message=message).values_list(
+                'key', flat=True).first() or '',
         },
     )
     return JsonResponse({'success': True, 'created': created})
@@ -353,8 +399,12 @@ def create_room(request):
     room_name = request.POST.get('room_name', '').strip()
     description = request.POST.get('description', '').strip()
 
+    category = request.POST.get('category', RoomCategory.GENERAL)
+
     if not room_name:
         return JsonResponse({'success': False, 'error': 'Numele camerei este obligatoriu'})
+    if category not in RoomCategory.values or not valid_text(description):
+        return JsonResponse({'success': False, 'error': 'Date invalide.'})
     if len(room_name) > 100:
         return JsonResponse({'success': False, 'error': 'Numele camerei este prea lung'})
     if room_name.lower().startswith('dm_'):
@@ -383,6 +433,7 @@ def create_room(request):
         name=room_name,
         defaults={
             'description': description[:1000],
+            'category': category,
             'owner': request.user,
             'is_private': is_private,
         },
@@ -418,7 +469,10 @@ def room_invite(request, room_name):
         salt=INVITE_SALT,
     )
     link = public_url(request, reverse('chat:room_join', args=[token]))
-    return JsonResponse({'success': True, 'invite_url': link})
+    return JsonResponse({
+        'success': True, 'invite_url': link,
+        'qr': segno.make(link).svg_data_uri(scale=4, border=2, light='#fff'),
+    })
 
 
 @login_required
@@ -513,7 +567,7 @@ def room_kick_member(request, room_name):
             invite_version=F('invite_version') + 1,
         )
         chat_room.members.remove(target)
-        log_moderation(chat_room, request.user, f'l-a eliminat pe {target.username}')
+        log_moderation(chat_room, request.user, f'a eliminat din cameră: {target.username}')
     notify_room(chat_room.pk, {'type': 'member_kicked', 'username': target.username})
     return JsonResponse({'success': True, 'username': target.username})
 
@@ -557,6 +611,10 @@ def room_update(request, room_name):
         changes['description'] = request.POST.get('description', '').strip()[:1000]
     if 'topic' in request.POST:
         changes['topic'] = request.POST.get('topic', '').strip()[:250]
+    if 'category' in request.POST and not chat_room.is_direct:
+        if request.POST['category'] not in RoomCategory.values:
+            return JsonResponse({'success': False, 'error': 'Categorie invalidă.'}, status=400)
+        changes['category'] = request.POST['category']
     if 'slow_mode' in request.POST and not chat_room.is_direct:
         slow_mode = request.POST['slow_mode']
         if slow_mode not in map(str, SLOW_MODE_CHOICES):
@@ -600,12 +658,7 @@ def room_export(request, room_name):
     chat_room = get_object_or_404(ChatRoom, name=room_name)
     if not chat_room.can_access(request.user):
         return HttpResponseForbidden('Acces interzis.')
-    msgs = list(
-        chat_room.messages
-        .select_related('user', 'reply_to__user')
-        .prefetch_related('reactions__user')
-        .order_by('-id')[:501]
-    )
+    msgs = list(room_messages_for(chat_room).order_by('-id')[:501])
     truncated = len(msgs) > 500
     msgs = msgs[:500]
     msgs.reverse()
@@ -620,7 +673,7 @@ def room_export(request, room_name):
         ]
         for m in msgs:
             ts = timezone.localtime(m.timestamp).strftime('%Y-%m-%d %H:%M')
-            lines.append(f'[{ts}] {m.user.username}: {m.content}')
+            lines.append(f'[{ts}] {m.user.username}: {m.content or m.summary(40)}')
         resp = HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
         resp['Content-Disposition'] = content_disposition_header(
             True, f'{chat_room.name}-transcript.txt',
@@ -633,7 +686,7 @@ def room_export(request, room_name):
         'topic': chat_room.topic,
         'exported_at': timezone.localtime().isoformat(),
         'messages_truncated': truncated,
-        'messages': [_serialize_message(m) for m in msgs],
+        'messages': [serialize_message(m) for m in msgs],
     }
     resp = HttpResponse(
         json.dumps(payload, ensure_ascii=False, indent=2),
@@ -734,6 +787,7 @@ def user_profile_json(request, username):
         'status_emoji': profile.status_emoji if profile else '',
         'status_text': profile.status_text if profile else '',
         'avatar_color': profile.avatar_color if profile else '',
+        **person(target),
         'message_count': Message.objects.filter(user=target, room__is_private=False).count(),
         'is_blocked': UserBlock.objects.filter(blocker=request.user, blocked=target).exists(),
     })
@@ -774,8 +828,33 @@ def public_url(request, path):
             else request.build_absolute_uri(path))
 
 
+# Shown on the page and published as structured data, so the two cannot diverge.
+FAQ = (
+    ('Cum intru într-o cameră de chat?',
+     'Alege o cameră din lista publică și conectează-te. Vezi conversația de până acum și poți '
+     'răspunde, reacționa sau trimite poze și mesaje vocale. Contul e gratuit, iar emailul e '
+     'opțional.'),
+    ('Cum fac o cameră doar pentru prietenii mei?',
+     'Apasă Cameră nouă și activează „Doar cu invitație”. Din setările camerei creezi un link sau '
+     'un cod QR valabil 7 zile. Poți anula oricând linkurile trimise și poți elimina membri.'),
+    ('Cum pornesc un apel video de grup?',
+     'În orice cameră apasă butonul Apel. Vezi întâi cum arăți, alegi camera și microfonul, apoi '
+     'intri. Poți vorbi doar cu voce, partaja ecranul, ridica mâna sau trimite reacții.'),
+    ('Trebuie să instalez ceva?',
+     'Nu. micutu merge în browser, pe telefon și pe calculator. Dacă vrei, îl adaugi pe ecranul '
+     'principal din meniul browserului și se deschide ca o aplicație.'),
+    ('Ce fac dacă cineva mă deranjează?',
+     'Din profilul persoanei o poți bloca, iar mesajele ei dispar pentru tine. Din meniul unui '
+     'mesaj îl poți raporta. Proprietarul și moderatorii camerei pot opri mesajele cuiva sau îi '
+     'pot bloca accesul.'),
+    ('Mi-am uitat parola. Pot recupera contul?',
+     'Da, cu unul dintre codurile de recuperare pe care le generezi din pagina Securitate. '
+     'Generează-le cât ești conectat și păstrează-le într-un loc sigur.'),
+)
+
+
 def help_page(request):
-    return render(request, 'chat/help.html')
+    return render(request, 'chat/help.html', {'faq': FAQ})
 
 
 def privacy_page(request):
@@ -789,7 +868,8 @@ def robots_txt(request):
         '/admin/', '/account/', '/create/', '/join/', '/dm/', '/users/', '/ice-servers/',
         '/room/*/messages/', '/room/*/search/', '/room/*/invite/', '/room/*/kick/',
         '/room/*/update/', '/room/*/delete/', '/room/*/export/', '/room/*/read/',
-        '/room/*/favorite/', '/room/*/leave/',
+        '/room/*/favorite/', '/room/*/leave/', '/room/*/moderation/', '/quick/', '/activity/',
+        '/files/', '/avatars/', '/reports/',
     ]
     lines = ['User-agent: *', 'Allow: /', *(f'Disallow: {path}' for path in paths),
              '', f'Sitemap: {sitemap_url}']
@@ -798,7 +878,10 @@ def robots_txt(request):
 
 def sitemap_xml(request):
     """Index only crawlable public content, splitting large directories into pages."""
-    rooms = ChatRoom.objects.filter(is_private=False).order_by('pk').values_list('name', flat=True)
+    rooms = ChatRoom.objects.filter(is_private=False).order_by('pk').annotate(
+        changed=Coalesce(Subquery(Message.objects.filter(
+            room=OuterRef('pk')).order_by('-id').values('timestamp')[:1]), 'created_at'),
+    ).values_list('name', 'changed')
     paginator = Paginator(rooms, 10000)
     sitemap_path = reverse('chat:sitemap_xml')
     raw_page = request.GET.get('page')
@@ -815,12 +898,21 @@ def sitemap_xml(request):
             raise Http404
         urls = []
         if page.number == 1:
-            urls.extend(reverse(name) for name in ('chat:index', 'chat:help', 'chat:privacy'))
-        urls.extend(reverse('chat:room', args=[name]) for name in page.object_list)
+            urls.extend((reverse(name), None) for name in (
+                'chat:index', 'chat:help', 'chat:privacy'))
+            # Empty categories have nothing to offer a visitor from a search engine.
+            urls.extend(
+                (reverse('chat:category', args=[category]), None)
+                for category in ChatRoom.objects.filter(is_private=False).order_by(
+                    'category').values_list('category', flat=True).distinct())
+        urls.extend((reverse('chat:room', args=[name]), changed)
+                    for name, changed in page.object_list)
         parts = ['<?xml version="1.0" encoding="UTF-8"?>',
                  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
         parts.extend(
-            f'<url><loc>{xml_escape(public_url(request, url))}</loc></url>' for url in urls
+            f'<url><loc>{xml_escape(public_url(request, url))}</loc>'
+            + (f'<lastmod>{changed.date().isoformat()}</lastmod>' if changed else '') + '</url>'
+            for url, changed in urls
         )
         parts.append('</urlset>')
     return HttpResponse('\n'.join(parts) + '\n', content_type='application/xml; charset=utf-8')
