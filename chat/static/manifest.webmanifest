@@ -1,16 +1,23 @@
 {
-  "name": "micutu chat",
+  "id": "/",
+  "name": "micutu",
   "short_name": "micutu",
-  "description": "Chat și apeluri video în timp real",
+  "description": "Camere de chat, mesaje vocale, jocuri și apeluri video de grup",
   "lang": "ro",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f1f5f6",
-  "theme_color": "#2855d9",
+  "background_color": "#d14a2f",
+  "theme_color": "#2a1724",
+  "categories": ["social", "communication"],
   "icons": [
     { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/static/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Mesaje directe", "url": "/?kind=direct" },
+    { "name": "Activitate", "url": "/activity/" },
+    { "name": "Cameră nouă", "url": "/#camera-noua" }
   ]
 }
