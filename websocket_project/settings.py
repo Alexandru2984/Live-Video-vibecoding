@@ -289,7 +289,7 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/'
 
-# Flash messages rendered with Bootstrap alert classes.
+# Flash messages use the same class names as the stylesheet.
 from django.contrib.messages import constants as _messages  # noqa: E402
 MESSAGE_TAGS = {_messages.ERROR: 'danger'}
 
@@ -300,7 +300,7 @@ STUN_URLS = _env_list('STUN_URLS', 'stun:stun.l.google.com:19302,stun:stun1.l.go
 # e.g. turn:video.micutu.com:3478,turns:video.micutu.com:5349
 TURN_URLS = _env_list('TURN_URLS', '')
 TURN_SHARED_SECRET = os.environ.get('TURN_SHARED_SECRET', '')
-TURN_CREDENTIAL_TTL = int(os.environ.get('TURN_CREDENTIAL_TTL', '86400'))
+TURN_CREDENTIAL_TTL = int(os.environ.get('TURN_CREDENTIAL_TTL', '14400'))
 
 # Mesh video: every participant uploads a stream to every other participant,
 # so quality collapses quickly. Cap the call size (server-enforced).

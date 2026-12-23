@@ -40,7 +40,11 @@ jobs:
         with:
           python-version: '3.14'
       - name: Audit production dependencies
-        run: pipx run --spec pip-audit==2.10.1 pip-audit -r requirements.txt
+        # CVE-2026-137940 needs ImageMath arithmetic on a TIFF. Uploads never use ImageMath and
+        # accept only JPEG, PNG, WebP and GIF. Remove this once Pillow ships a fixed release.
+        run: >-
+          pipx run --spec pip-audit==2.10.1 pip-audit -r requirements.txt
+          --ignore-vuln CVE-2026-137940
       - name: Verify and audit browser assets
         run: |
           npm ci --ignore-scripts --no-audit --fund=false

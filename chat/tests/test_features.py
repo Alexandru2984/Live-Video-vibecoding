@@ -1,8 +1,11 @@
 import json
+import re
 import tempfile
-from io import BytesIO
+from datetime import UTC, datetime, timedelta
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 from asgiref.sync import async_to_sync, sync_to_async
 from channels.layers import get_channel_layer
@@ -10,9 +13,11 @@ from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import AnonymousUser, Permission, User
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from PIL import Image
 
 import chat.live
@@ -214,6 +219,13 @@ class UploadTests(MediaTestCase):
                 remove()
             self.assertEqual(self.files(), [])
 
+    def test_history_purge_removes_files(self):
+        self.upload(picture())
+        Message.objects.update(timestamp=timezone.now() - timedelta(days=100))
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command('purge_messages', '--days', '90', stdout=StringIO())
+        self.assertEqual((self.files(), Attachment.objects.count()), ([], 0))
+
     def test_reported_file_stays_available_to_staff_until_the_report_is_removed(self):
         self.upload(picture())
         message = Message.objects.get()
@@ -301,6 +313,32 @@ class HistoryAndDirectoryTests(TestCase):
         self.assertContains(page, 'în istoric')
         self.assertNotContains(page, 'în inchis')
         self.assertFalse(Notification.objects.filter(read_at=None).exists())
+
+    def test_sitemap_lists_used_categories_and_last_activity(self):
+        ChatRoom.objects.create(name='secret', category='sport', is_private=True)
+        message = Message.objects.create(room=self.room, user=self.radu, content='x')
+        Message.objects.filter(pk=message.pk).update(
+            timestamp=datetime(2026, 3, 4, 12, tzinfo=UTC))
+        namespace = {'s': 'http://www.sitemaps.org/schemas/sitemap/0.9'}
+        tree = ElementTree.fromstring(self.client.get('/sitemap.xml').content)
+        dates = {url.findtext('s:loc', namespaces=namespace):
+                 url.findtext('s:lastmod', namespaces=namespace)
+                 for url in tree.findall('s:url', namespace)}
+        origin = 'https://video.micutu.com'
+        self.assertEqual(dates[f'{origin}/room/istoric/'], '2026-03-04')
+        self.assertIn(f'{origin}/camere/filme/', dates)
+        self.assertNotIn(f'{origin}/camere/sport/', dates)
+
+    def test_structured_data_is_valid_json(self):
+        ChatRoom.objects.create(name='x', description='"</script><b>\'\\')
+        self.client.logout()
+        for path in ('/', '/camere/filme/', '/room/x/', '/help/'):
+            page = self.client.get(path).content.decode()
+            blocks = re.findall(
+                r'<script type="application/ld\+json"[^>]*>(.*?)</script>', page, re.DOTALL)
+            self.assertTrue(blocks, path)
+            for block in blocks:
+                self.assertEqual(json.loads(block)['@context'], 'https://schema.org')
 
     def test_invitation_form_sends_an_origin(self):
         # "no-referrer" makes browsers post "Origin: null", which CSRF protection rejects.

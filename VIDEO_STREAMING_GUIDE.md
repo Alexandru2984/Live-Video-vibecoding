@@ -32,7 +32,7 @@ For a relay reachability check, use separate authenticated browser sessions in a
 ## Browser workflow
 
 1. Connect to a room and wait for its WebSocket to become authenticated.
-2. Select **Join call** or **Voice only** and grant the browser permission for the chosen media.
+2. Press **Apel**, check the camera and microphone in the preview, and join. Without device permission the participant joins to listen.
 3. Existing participants exchange targeted signaling with the new peer. The client displays each remote media stream and offers microphone/camera toggles, screen sharing on supported browsers, and fullscreen controls.
 4. Leaving the call or losing the socket closes peer connections and stops local media tracks. Authorization changes are checked before relaying future chat or signaling events.
 
