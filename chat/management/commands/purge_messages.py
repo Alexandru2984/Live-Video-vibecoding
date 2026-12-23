@@ -11,7 +11,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from chat.models import Message
+from chat.models import Message, MessageReport
 
 
 class Command(BaseCommand):
@@ -29,9 +29,13 @@ class Command(BaseCommand):
         if days < 1:
             raise CommandError('--days must be at least 1.')
 
-        qs = Message.objects.filter(timestamp__lt=timezone.now() - timedelta(days=days))
+        cutoff = timezone.now() - timedelta(days=days)
+        qs = Message.objects.filter(timestamp__lt=cutoff)
+        # Resolved reports hold a copy of the reported text; open ones remain evidence.
+        reports = MessageReport.objects.filter(resolved_at__lt=cutoff)
         if options['room']:
             qs = qs.filter(room__name=options['room'])
+            reports = reports.filter(room_name=options['room'])
 
         count = qs.count()
         if options['dry_run']:
@@ -39,6 +43,7 @@ class Command(BaseCommand):
             return
 
         qs.delete()
+        reports.delete()
         self.stdout.write(self.style.SUCCESS(
             f'Deleted {count} message(s) older than {days} day(s).'
         ))

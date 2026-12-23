@@ -1,5 +1,5 @@
 from django.urls import path
-from . import account_views, views
+from . import account_views, moderation, views
 
 app_name = 'chat'
 
@@ -29,6 +29,8 @@ urlpatterns = [
         name='room_revoke_invites',
     ),
     path('room/<str:room_name>/kick/', views.room_kick_member, name='room_kick_member'),
+    path('room/<str:room_name>/moderation/', moderation.room_moderation, name='room_moderation'),
+    path('room/<str:room_name>/moderate/', moderation.room_moderate, name='room_moderate'),
     path('room/<str:room_name>/update/', views.room_update, name='room_update'),
     path('room/<str:room_name>/export/', views.room_export, name='room_export'),
     path('room/<str:room_name>/delete/', views.room_delete, name='room_delete'),
@@ -37,6 +39,7 @@ urlpatterns = [
     path('dm/', views.start_dm_form, name='start_dm_form'),
     path('dm/<str:username>/', views.start_dm, name='start_dm'),
     path('users/<str:username>/profile/', views.user_profile_json, name='user_profile_json'),
+    path('users/<str:username>/block/', moderation.user_block, name='user_block'),
     path('ice-servers/', views.ice_servers, name='ice_servers'),
     path('register/', account_views.register, name='register'),
     path('login/', account_views.CustomLoginView.as_view(), name='login'),

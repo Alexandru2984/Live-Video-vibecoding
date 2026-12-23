@@ -30,9 +30,10 @@ from django.views.decorators.http import require_http_methods
 
 from .consumers import _presence_list
 from .groups import notify_room, room_group_name
+from .moderation import SLOW_MODE_CHOICES, log_moderation
 from .models import (
     ALLOWED_REACTIONS, ChatRoom, Message, MessageReport, RoomPreference,
-    SavedMessage, UserProfile,
+    RoomSanction, SavedMessage, UserBlock, UserProfile,
 )
 from .security import bump_rate as _bump_rate, parse_id, valid_text
 
@@ -207,9 +208,7 @@ def room(request, room_name):
     return render(request, 'chat/room.html', {
         'preference': preference,
         'report_categories': MessageReport.Category.choices,
-        'can_moderate': not chat_room.is_direct and (
-            chat_room.owner_id == request.user.pk or request.user.is_staff
-        ),
+        'can_moderate': chat_room.can_moderate(request.user),
         'room_name': room_name,
         'room_title': chat_room.display_name_for(request.user),
         'chat_room': chat_room,
@@ -338,7 +337,11 @@ def report_message(request, room_name, message_id):
         return JsonResponse({'error': 'Prea multe raportări. Încearcă mai târziu.'}, status=429)
     _, created = MessageReport.objects.get_or_create(
         reporter=request.user, message=message,
-        defaults={'room': chat_room, 'category': category, 'details': details},
+        defaults={
+            'room': chat_room, 'category': category, 'details': details,
+            'reported_user': message.user, 'reported_username': message.user.username,
+            'room_name': chat_room.name, 'message_text': message.content,
+        },
     )
     return JsonResponse({'success': True, 'created': created})
 
@@ -367,7 +370,9 @@ def create_room(request):
         })
 
     rate_key = f'room-create-rl:{request.user.pk}'
-    if cache.get(rate_key, 0) >= settings.ROOM_CREATION_RATE_LIMIT:
+    if (cache.get(rate_key, 0) >= settings.ROOM_CREATION_RATE_LIMIT
+            or _bump_rate(f'room-create-attempts:{request.user.pk}', 3600)
+            > settings.ROOM_CREATION_RATE_LIMIT * 3):
         return JsonResponse({
             'success': False,
             'error': 'Ai creat prea multe camere recent. Încearcă mai târziu.',
@@ -403,12 +408,11 @@ def room_invite(request, room_name):
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate invita.'}, status=403)
     rate_key = f'room-invite-rl:{request.user.pk}'
-    if cache.get(rate_key, 0) >= getattr(settings, 'ROOM_INVITE_RATE_LIMIT', 30):
+    if _bump_rate(rate_key, 3600) > settings.ROOM_INVITE_RATE_LIMIT:
         return JsonResponse(
             {'success': False, 'error': 'Ai generat prea multe invitații recent.'},
             status=429,
         )
-    _bump_rate(rate_key, 3600)
     token = signing.dumps(
         {'room_id': chat_room.pk, 'v': chat_room.invite_version},
         salt=INVITE_SALT,
@@ -441,6 +445,11 @@ def room_join(request, token):
         return HttpResponseForbidden('Conversațiile directe nu acceptă invitații.')
     if chat_room.can_access(request.user):
         return redirect('chat:room', room_name=chat_room.name)
+    if chat_room.sanctions.active().filter(
+        user=request.user, kind=RoomSanction.Kind.BAN,
+    ).exists():
+        flash.error(request, 'Un moderator ți-a blocat accesul în această cameră.')
+        return redirect('chat:index')
     if request.method == 'GET':
         return render(request, 'chat/invite.html', {'chat_room': chat_room})
     # Claim the current version under a write transaction. A concurrent kick,
@@ -504,6 +513,7 @@ def room_kick_member(request, room_name):
             invite_version=F('invite_version') + 1,
         )
         chat_room.members.remove(target)
+        log_moderation(chat_room, request.user, f'l-a eliminat pe {target.username}')
     notify_room(chat_room.pk, {'type': 'member_kicked', 'username': target.username})
     return JsonResponse({'success': True, 'username': target.username})
 
@@ -541,10 +551,17 @@ def room_update(request, room_name):
             'success': False, 'error': 'Mesajele directe rămân private.',
         }, status=403)
     changes = {}
+    if not all(valid_text(request.POST.get(key, '')) for key in ('description', 'topic')):
+        return JsonResponse({'success': False, 'error': 'Text invalid.'}, status=400)
     if 'description' in request.POST:
         changes['description'] = request.POST.get('description', '').strip()[:1000]
     if 'topic' in request.POST:
         changes['topic'] = request.POST.get('topic', '').strip()[:250]
+    if 'slow_mode' in request.POST and not chat_room.is_direct:
+        slow_mode = request.POST['slow_mode']
+        if slow_mode not in map(str, SLOW_MODE_CHOICES):
+            return JsonResponse({'success': False, 'error': 'Interval invalid.'}, status=400)
+        changes['slow_mode'] = int(slow_mode)
     if 'is_private' in request.POST:
         private = request.POST.get('is_private') in ('on', 'true', '1')
         changes['is_private'] = private
@@ -646,7 +663,13 @@ def start_dm(request, username):
     dm_room = ChatRoom.objects.filter(**pair).first()
     created = False
     if dm_room is None:
-        if UserProfile.objects.filter(user=target, allow_new_direct_messages=False).exists():
+        blocked = UserBlock.objects.filter(
+            Q(blocker=target, blocked=request.user) | Q(blocker=request.user, blocked=target),
+        ).exists()
+        # One answer for both cases: a block is not announced to the blocked person.
+        if blocked or UserProfile.objects.filter(
+            user=target, allow_new_direct_messages=False,
+        ).exists():
             return JsonResponse(
                 {'success': False, 'error': 'Acest utilizator nu acceptă conversații noi.'},
                 status=403,
@@ -699,6 +722,8 @@ def start_dm_form(request):
 @login_required
 def user_profile_json(request, username):
     """Return public profile metadata and activity stats for a user."""
+    if _bump_rate(f'profile-view:{request.user.pk}', 60) > 60:
+        return JsonResponse({'error': 'Prea multe solicitări.'}, status=429)
     User = get_user_model()
     target = get_object_or_404(User, username=username, is_active=True)
     profile = UserProfile.objects.filter(user=target).first()
@@ -710,6 +735,7 @@ def user_profile_json(request, username):
         'status_text': profile.status_text if profile else '',
         'avatar_color': profile.avatar_color if profile else '',
         'message_count': Message.objects.filter(user=target, room__is_private=False).count(),
+        'is_blocked': UserBlock.objects.filter(blocker=request.user, blocked=target).exists(),
     })
 
 
@@ -721,6 +747,11 @@ def room_delete(request, room_name):
     if chat_room.owner_id != request.user.id:
         return JsonResponse(
             {'success': False, 'error': 'Doar proprietarul poate șterge camera.'}, status=403)
+    if chat_room.is_direct:
+        # Whoever wrote first must not be able to erase the other person's messages.
+        return JsonResponse(
+            {'success': False, 'error': 'O conversație directă aparține ambelor persoane.'},
+            status=403)
     room_id = chat_room.pk
     chat_room.delete()
     notify_room(room_id, {'type': 'room_deleted'})

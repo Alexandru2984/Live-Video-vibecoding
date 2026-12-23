@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .groups import room_group_name, user_group_name
+from .moderation import check_slow_mode, log_moderation
 from .security import bump_rate, valid_id, valid_text
 from .models import (
     ALLOWED_REACTIONS,
@@ -26,6 +27,7 @@ from .models import (
     Poll,
     PollOption,
     PollVote,
+    PostRefused,
 )
 
 logger = logging.getLogger(__name__)
@@ -384,7 +386,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
         }
         handler = handlers.get(message_type)
         if handler is not None:
-            await handler(data)
+            try:
+                await handler(data)
+            except PostRefused as refusal:
+                await self.send_error(str(refusal))
 
     async def handle_chat_message(self, data):
         message = (data.get('message') or '').strip()
@@ -774,6 +779,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'topic': event['topic'],
         }))
 
+    async def roles_changed(self, event):
+        await self.send(text_data=json.dumps({'type': 'roles_changed'}))
+
+    async def block_changed(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'block_changed', 'username': event['username'], 'blocked': event['blocked'],
+        }))
+
     async def typing(self, event):
         if event['username'] == self.user.username:
             return  # don't echo my own typing state back to me
@@ -892,10 +905,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if room is None or not room.can_access(self.user):
             return False
         messages = Message.objects.filter(id=message_id, room=room)
-        if room.is_direct or (room.owner_id != self.user.pk and not self.user.is_staff):
+        if not room.can_moderate(self.user):
             messages = messages.filter(user=self.user)
-        deleted, _ = messages.delete()
-        return deleted > 0
+        message = messages.select_related('user').first()
+        if message is None:
+            return False
+        if message.user_id != self.user.pk:
+            log_moderation(room, self.user, f'a șters un mesaj al lui {message.user.username}')
+        message.delete()
+        return True
 
     @database_sync_to_async
     def edit_own_message(self, message_id, new_content):
@@ -904,6 +922,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).select_related('room').first()
         if msg is None or not msg.room.can_access(self.user):
             return None
+        msg.room.check_can_post(self.user)
         now = timezone.now()
         msg.content = new_content
         msg.edited_at = now
@@ -920,6 +939,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
         if msg is None or not msg.room.can_access(self.user):
             return None
+        msg.room.check_can_post(self.user)
         deleted, _ = MessageReaction.objects.filter(
             message=msg, user=self.user, emoji=emoji,
         ).delete()
@@ -943,7 +963,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
         if msg is None:
             return None
-        if msg.room.owner_id != self.user.id and not self.user.is_staff:
+        # Either person may pin in a direct conversation.
+        if not msg.room.is_direct and not msg.room.can_moderate(self.user):
             return None
         msg.is_pinned = not msg.is_pinned
         msg.save(update_fields=['is_pinned'])
@@ -961,6 +982,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if room is None or not room.can_access(self.user):
             # Room was deleted or private access was revoked mid-session.
             return None, None
+        room.check_can_post(self.user)
+        check_slow_mode(room, self.user)
         reply_parent = None
         if reply_to_id is not None:
             reply_parent = (
@@ -979,6 +1002,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None or not room.can_access(self.user):
             return None
+        room.check_can_post(self.user)
         with transaction.atomic():
             poll = Poll.objects.create(room=room, creator=self.user, question=question)
             PollOption.objects.bulk_create([
@@ -1001,6 +1025,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
         if poll is None or poll.is_closed or not poll.room.can_access(self.user):
             return None
+        poll.room.check_can_post(self.user)
         option = PollOption.objects.filter(id=option_id, poll=poll).first()
         if option is None:
             return None
@@ -1028,11 +1053,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
         if poll is None:
             return None
-        if (
-            poll.creator_id != self.user.id
-            and poll.room.owner_id != self.user.id
-            and not self.user.is_staff
-        ):
+        if poll.creator_id != self.user.id and not poll.room.can_moderate(self.user):
             return None
         poll.is_closed = True
         poll.save(update_fields=['is_closed'])
@@ -1049,7 +1070,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         room = ChatRoom.objects.filter(pk=self.room_id).first()
         if room is None:
             return None
-        if room.owner_id != self.user.id and not self.user.is_staff:
+        if not room.can_moderate(self.user):
             return None
         room.topic = topic
         room.save(update_fields=['topic'])

@@ -29,7 +29,7 @@ from .forms import RegistrationForm
 from .groups import notify_room, notify_user
 from .models import (
     ChatRoom, DeviceSession, Message, MessageReaction, MessageReport, RoomPreference,
-    SavedMessage, TwoFactor, UserProfile,
+    SavedMessage, TwoFactor, UserBlock, UserProfile,
 )
 from .security import (
     bump_rate as _bump_rate, client_ip as _client_ip, login_rate_blocked, login_rate_keys,
@@ -377,6 +377,8 @@ def profile_view(request):
     return render(request, 'registration/profile.html', {
         'profile': profile,
         'stats': stats,
+        'blocks': UserBlock.objects.filter(
+            blocker=request.user).select_related('blocked').order_by('blocked__username'),
     })
 
 
@@ -411,6 +413,10 @@ def account_export(request):
         'saved_message_ids': list(SavedMessage.objects.filter(user=request.user).values_list(
             'message_id', flat=True,
         )),
+        'blocked_users': list(
+            UserBlock.objects.filter(blocker=request.user).values_list(
+                'blocked__username', flat=True)
+        ),
         'reports': list(MessageReport.objects.filter(reporter=request.user).values(
             'message_id', 'category', 'details',
         )),
@@ -460,6 +466,12 @@ def delete_account(request):
                     ).values_list('pk', flat=True)
                 )
                 ChatRoom.objects.filter(owner=user, is_private=True).delete()
+                # A public room keeps someone in charge when it has a moderator.
+                for public_room in ChatRoom.objects.filter(owner=user):
+                    heir = public_room.moderators.exclude(pk=user.pk).order_by('pk').first()
+                    if heir is not None:
+                        ChatRoom.objects.filter(pk=public_room.pk).update(owner=heir)
+                        public_room.moderators.remove(heir)
                 user.delete()
             logout(request)
             for room_id in private_rooms:

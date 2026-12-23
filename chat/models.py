@@ -2,19 +2,31 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
+from django.utils import timezone
 
 ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯')
 
 
+class PostRefused(Exception):
+    """The account may read the room but not contribute to it; the text is shown to the user."""
+
+
 class ChatRoomQuerySet(models.QuerySet):
     def visible_to(self, user):
+        """The single definition of who may open a room."""
         if not user.is_authenticated:
             return self.filter(is_private=False)
+        # Subqueries instead of a join: membership must not multiply rows in aggregates.
+        joined = ChatRoom.members.through.objects.filter(user=user).values('chatroom')
+        banned = RoomSanction.objects.active().filter(
+            user=user, kind=RoomSanction.Kind.BAN,
+        ).values('room')
         regular = models.Q(dm_user_low__isnull=True) & (
-            models.Q(is_private=False) | models.Q(owner=user) | models.Q(members=user)
+            models.Q(owner=user)
+            | ((models.Q(is_private=False) | models.Q(pk__in=joined)) & ~models.Q(pk__in=banned))
         )
         direct = models.Q(dm_user_low=user) | models.Q(dm_user_high=user)
-        return self.filter(regular | direct).distinct()
+        return self.filter(regular | direct)
 
 
 class ChatRoom(models.Model):
@@ -31,6 +43,10 @@ class ChatRoom(models.Model):
     )
     is_private = models.BooleanField(default=False)
     members = models.ManyToManyField(User, blank=True, related_name='joined_rooms')
+    # Moderators keep order in a group room; only the owner appoints them.
+    moderators = models.ManyToManyField(User, blank=True, related_name='moderated_rooms')
+    # Seconds a participant waits between messages; moderators are exempt.
+    slow_mode = models.PositiveSmallIntegerField(default=0)
     # Incrementing invite_version invalidates all previously minted invite links.
     invite_version = models.PositiveIntegerField(default=1)
 
@@ -70,16 +86,34 @@ class ChatRoom(models.Model):
         return f'cu {other.username}'
 
     def can_access(self, user):
-        """Private rooms are visible to their owner and invited members only."""
-        if self.is_direct:
-            return user.is_authenticated and user.pk in (
-                self.dm_user_low_id, self.dm_user_high_id,
-            )
-        if not self.is_private:
-            return True
-        if not user.is_authenticated:
+        return ChatRoom.objects.visible_to(user).filter(pk=self.pk).exists()
+
+    def can_moderate(self, user):
+        """Direct conversations have no moderators, not even staff."""
+        if self.is_direct or not user.is_authenticated:
             return False
-        return user.id == self.owner_id or self.members.filter(pk=user.pk).exists()
+        return (
+            user.pk == self.owner_id or user.is_staff
+            or self.moderators.filter(pk=user.pk).exists()
+        )
+
+    def other_participant(self, user):
+        return self.dm_user_high if self.dm_user_low_id == user.pk else self.dm_user_low
+
+    def check_can_post(self, user):
+        """Raise PostRefused for muted members and blocked direct conversations."""
+        if self.is_direct:
+            pair = (self.dm_user_low_id, self.dm_user_high_id)
+            if UserBlock.objects.filter(blocker__in=pair, blocked__in=pair).exists():
+                raise PostRefused('Nu mai poți scrie în această conversație.')
+            return
+        mute = self.sanctions.active().filter(user=user, kind=RoomSanction.Kind.MUTE).first()
+        if mute is not None and user.pk != self.owner_id:
+            until = timezone.localtime(mute.until).strftime('%d.%m, %H:%M') if mute.until else ''
+            raise PostRefused(
+                f'Nu poți scrie în această cameră până la {until}.' if until
+                else 'Nu mai poți scrie în această cameră.'
+            )
 
     def __str__(self):
         return self.name
@@ -163,12 +197,19 @@ class MessageReport(models.Model):
         OTHER = 'other', 'Alt motiv'
 
     reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='message_reports')
-    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='reports')
+    room = models.ForeignKey(ChatRoom, null=True, on_delete=models.SET_NULL, related_name='reports')
     message = models.ForeignKey(
         Message, null=True, on_delete=models.SET_NULL, related_name='reports',
     )
     category = models.CharField(max_length=16, choices=Category.choices)
     details = models.CharField(max_length=300, blank=True)
+    # Evidence survives when the author deletes the message, or an owner the whole room.
+    reported_user = models.ForeignKey(
+        User, null=True, on_delete=models.SET_NULL, related_name='reports_received',
+    )
+    reported_username = models.CharField(max_length=150, blank=True)
+    room_name = models.CharField(max_length=100, blank=True)
+    message_text = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
@@ -318,3 +359,53 @@ class DeviceSession(models.Model):
 
     class Meta:
         ordering = ['-last_seen']
+
+
+class RoomSanctionQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(models.Q(until__isnull=True) | models.Q(until__gt=timezone.now()))
+
+
+class RoomSanction(models.Model):
+    class Kind(models.TextChoices):
+        MUTE = 'mute', 'Fără drept de a scrie'
+        BAN = 'ban', 'Fără acces'
+
+    objects = RoomSanctionQuerySet.as_manager()
+
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='sanctions')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='room_sanctions')
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    until = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['room', 'user', 'kind'], name='chat_unique_room_sanction',
+            ),
+        ]
+
+
+class ModerationEntry(models.Model):
+    """What moderators did, visible to the other moderators of the room."""
+
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='moderation_log')
+    actor = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name='+')
+    summary = models.CharField(max_length=300)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-pk']
+
+
+class UserBlock(models.Model):
+    blocker = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocks')
+    blocked = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocked_by')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['blocker', 'blocked'], name='chat_unique_block'),
+        ]

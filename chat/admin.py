@@ -1,7 +1,10 @@
 from django.contrib import admin
 from django.utils import timezone
 from .account_views import staff_has_permission, staff_login
-from .models import ChatRoom, Message, MessageReaction, MessageReport, Poll, PollOption, UserProfile
+from .models import (
+    ChatRoom, Message, MessageReaction, MessageReport, ModerationEntry, Poll, PollOption,
+    RoomSanction, UserProfile,
+)
 
 # One login path: a separate admin form would bypass the second factor and its limits.
 admin.site.login = staff_login
@@ -16,7 +19,7 @@ class ChatRoomAdmin(admin.ModelAdmin):
     list_filter = ('is_private', 'created_at')
     search_fields = ('name', 'description', 'topic', 'owner__username')
     readonly_fields = ('created_at', 'dm_user_low', 'dm_user_high')
-    filter_horizontal = ('members',)
+    filter_horizontal = ('members', 'moderators')
 
 
 @admin.register(Message)
@@ -60,9 +63,15 @@ class PollAdmin(admin.ModelAdmin):
 
 @admin.register(MessageReport)
 class MessageReportAdmin(admin.ModelAdmin):
-    list_display = ('room', 'category', 'reporter', 'created_at', 'resolved_at')
+    list_display = (
+        'room_name', 'category', 'reported_username', 'reporter', 'created_at', 'resolved_at',
+    )
     list_filter = ('category', 'resolved_at')
-    readonly_fields = ('room', 'message', 'reporter', 'category', 'details', 'created_at')
+    search_fields = ('reported_username', 'room_name', 'message_text')
+    readonly_fields = (
+        'room', 'room_name', 'message', 'message_text', 'reported_user', 'reported_username',
+        'reporter', 'category', 'details', 'created_at',
+    )
     actions = ['resolve_reports']
 
     def has_add_permission(self, request):
@@ -71,3 +80,23 @@ class MessageReportAdmin(admin.ModelAdmin):
     @admin.action(description='Mark selected reports as resolved')
     def resolve_reports(self, request, queryset):
         queryset.filter(resolved_at__isnull=True).update(resolved_at=timezone.now())
+
+
+@admin.register(RoomSanction)
+class RoomSanctionAdmin(admin.ModelAdmin):
+    list_display = ('room', 'user', 'kind', 'until', 'created_by', 'created_at')
+    list_filter = ('kind',)
+    search_fields = ('room__name', 'user__username')
+    raw_id_fields = ('room', 'user', 'created_by')
+
+
+@admin.register(ModerationEntry)
+class ModerationEntryAdmin(admin.ModelAdmin):
+    list_display = ('room', 'actor', 'summary', 'created_at')
+    search_fields = ('room__name', 'actor__username', 'summary')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
