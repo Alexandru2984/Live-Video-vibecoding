@@ -1,0 +1,66 @@
+{% extends 'chat/base.html' %}
+{% block title %}Securitate{% endblock %}
+{% block content %}
+<div class="page">
+<header class="page-head"><h1>Securitate</h1><p>Cum intri în cont și unde ești conectat.</p></header>
+{% include 'registration/_account_tabs.html' with tab='security' %}
+{% if error %}<p class="note note-error" role="alert">{{ error }}</p>{% endif %}
+
+{% if codes %}
+<section class="panel panel-strong" aria-labelledby="codes-title">
+    <h2 id="codes-title">Codurile tale de recuperare</h2>
+    <p>Salvează-le acum: nu le mai afișăm. Fiecare cod merge o singură dată, la conectare sau dacă uiți parola.</p>
+    <ul class="recovery-codes" id="recoveryCodes">{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+    <button type="button" class="btn" data-copy="#recoveryCodes">Copiază codurile</button>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="factor-title">
+    <h2 id="factor-title">Verificare în doi pași</h2>
+    {% if enabled %}
+    <p><span class="tag tag-live">Activă</span> La conectare îți cerem și un cod din aplicația de autentificare.</p>
+    <form method="post" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="disable">
+        <div class="field"><label for="disable-password">Parola ta</label><input type="password" id="disable-password" name="password" autocomplete="current-password" required></div>
+        <button class="btn btn-danger" type="submit">Dezactivează</button>
+    </form>
+    {% elif setup_qr %}
+    <div class="setup-factor">
+        <img src="{{ setup_qr }}" width="196" height="196" alt="Cod QR pentru aplicația de autentificare">
+        <div>
+            <p>Scanează codul cu Google Authenticator, Aegis, 1Password sau altă aplicație. Dacă nu poți, introdu cheia manual:</p>
+            <p><code class="secret-key">{{ setup_secret }}</code></p>
+            <form method="post" action="?setup" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="enable">
+                <div class="field"><label for="enable-code">Codul din aplicație</label><input class="code-input" id="enable-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></div>
+                <button class="btn btn-primary" type="submit">Activează</button>
+            </form>
+        </div>
+    </div>
+    {% else %}
+    <p>Chiar dacă îți află cineva parola, nu poate intra fără telefonul tău.</p>
+    <a class="btn btn-primary" href="?setup">Configurează</a>
+    {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="recovery-title">
+    <h2 id="recovery-title">Coduri de recuperare</h2>
+    <p>{% if codes_left %}Mai ai {{ codes_left }} {{ codes_left|pluralize:"cod nefolosit,coduri nefolosite" }}.{% else %}Nu ai niciun cod. Fără ele nu poți recupera contul dacă uiți parola.{% endif %} Generarea unora noi le anulează pe cele vechi.</p>
+    <form method="post" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="codes">
+        <div class="field"><label for="codes-password">Parola ta</label><input type="password" id="codes-password" name="password" autocomplete="current-password" required></div>
+        <button class="btn" type="submit">Generează coduri</button>
+    </form>
+</section>
+
+<section class="panel" aria-labelledby="devices-title">
+    <h2 id="devices-title">Dispozitive conectate</h2>
+    <ul class="rows">
+        {% for device in devices %}<li><span class="row-main"><strong>{{ device.label }}</strong><small>{% if device.is_current %}Dispozitivul acesta{% else %}Activ ultima dată {{ device.last_seen|date:"j M, H:i" }}{% endif %}</small></span></li>{% endfor %}
+    </ul>
+    {% if devices|length > 1 %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="end_others"><button class="btn" type="submit">Deconectează celelalte dispozitive</button></form>{% endif %}
+</section>
+
+<section class="panel" aria-labelledby="more-title">
+    <h2 id="more-title">Parolă și cont</h2>
+    <div class="actions"><a class="btn" href="{% url 'chat:password_change' %}">Schimbă parola</a><a class="btn btn-danger" href="{% url 'chat:delete_account' %}">Șterge contul</a></div>
+</section>
+</div>
+{% endblock %}

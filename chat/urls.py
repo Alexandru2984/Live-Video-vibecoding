@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import account_views, views
 
 app_name = 'chat'
 
@@ -38,12 +38,16 @@ urlpatterns = [
     path('dm/<str:username>/', views.start_dm, name='start_dm'),
     path('users/<str:username>/profile/', views.user_profile_json, name='user_profile_json'),
     path('ice-servers/', views.ice_servers, name='ice_servers'),
-    path('register/', views.register, name='register'),
-    path('login/', views.CustomLoginView.as_view(), name='login'),
-    path('logout/', views.CustomLogoutView.as_view(), name='logout'),
+    path('register/', account_views.register, name='register'),
+    path('login/', account_views.CustomLoginView.as_view(), name='login'),
+    path('login/verify/', account_views.login_verify, name='login_verify'),
+    path('login/recover/', account_views.account_recover, name='recover'),
+    path('logout/', account_views.CustomLogoutView.as_view(), name='logout'),
     path('account/saved/', views.saved_messages, name='saved_messages'),
-    path('account/profile/', views.profile_view, name='profile'),
-    path('account/export/', views.account_export, name='account_export'),
-    path('account/password/', views.CustomPasswordChangeView.as_view(), name='password_change'),
-    path('account/delete/', views.delete_account, name='delete_account'),
+    path('account/profile/', account_views.profile_view, name='profile'),
+    path('account/security/', account_views.security_view, name='security'),
+    path('account/export/', account_views.account_export, name='account_export'),
+    path('account/password/', account_views.CustomPasswordChangeView.as_view(),
+         name='password_change'),
+    path('account/delete/', account_views.delete_account, name='delete_account'),
 ]

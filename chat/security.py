@@ -1,10 +1,12 @@
 import hashlib
 import logging
 import re
+import secrets
 import unicodedata
 from ipaddress import ip_address
 
 from django.conf import settings
+from django.core import signing
 from django.core.cache import cache
 
 
@@ -43,11 +45,40 @@ def bump_rate(key, window):
     return 2 ** 63 - 1
 
 
+def username_digest(raw_username):
+    username = unicodedata.normalize('NFKC', raw_username.strip()[:150]).casefold()
+    return hashlib.sha256(username.encode('utf-8', 'replace')).hexdigest()
+
+
+DEVICE_COOKIE = 'device' if settings.DEBUG else '__Host-device'
+DEVICE_COOKIE_AGE = 180 * 24 * 3600
+
+
+def remember_device(response, username):
+    """Mark a browser that completed a login (OWASP device cookie)."""
+    value = signing.dumps(
+        {'u': username_digest(username), 'id': secrets.token_hex(8)}, salt='chat.device',
+    )
+    response.set_cookie(
+        DEVICE_COOKIE, value, max_age=DEVICE_COOKIE_AGE, secure=not settings.DEBUG,
+        httponly=True, samesite='Lax',
+    )
+
+
 def login_rate_keys(request):
-    raw_username = request.POST.get('username', '').strip()[:150]
-    username = unicodedata.normalize('NFKC', raw_username).casefold()
-    digest = hashlib.sha256(username.encode('utf-8')).hexdigest()
-    return [f'login-rl:ip:{client_ip(request)}', f'login-rl:user:{digest}']
+    digest = username_digest(request.POST.get('username', ''))
+    account_key = f'login-rl:user:{digest}'
+    # Strangers share one budget per account. A browser that has signed in before gets
+    # its own, so an attacker cannot lock the owner out by failing on purpose.
+    try:
+        device = signing.loads(
+            request.COOKIES.get(DEVICE_COOKIE, ''), salt='chat.device', max_age=DEVICE_COOKIE_AGE,
+        )
+        if device['u'] == digest:
+            account_key = f'login-rl:device:{device["id"]}'
+    except (signing.BadSignature, KeyError, TypeError):
+        pass
+    return [f'login-rl:ip:{client_ip(request)}', account_key]
 
 
 def login_rate_blocked(keys):

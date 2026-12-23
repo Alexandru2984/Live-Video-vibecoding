@@ -93,6 +93,12 @@ CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_HTTPONLY = True
+if not DEBUG:
+    # Sibling subdomains run unrelated applications. The __Host- prefix makes browsers
+    # reject a session or CSRF cookie that any of them tries to plant on this origin.
+    SESSION_COOKIE_NAME = '__Host-sessionid'
+    CSRF_COOKIE_NAME = '__Host-csrftoken'
 
 # Misc hardening (defense in depth; nginx/Cloudflare add some of these too)
 SECURE_CONTENT_TYPE_NOSNIFF = True
@@ -130,6 +136,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'chat.middleware.DeviceSessionMiddleware',
     'chat.middleware.ContentSecurityPolicyMiddleware',
 ]
 
@@ -167,6 +174,14 @@ DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': DATABASE_PATH,
+        'OPTIONS': {
+            # Readers must not block the writer (and vice versa) while a room is busy.
+            'init_command': 'PRAGMA journal_mode=WAL;',
+            # Take the write lock up front: a deferred transaction that upgrades from
+            # read to write fails immediately with "database is locked".
+            'transaction_mode': 'IMMEDIATE',
+            'timeout': 15,
+        },
     }
 }
 
@@ -298,6 +313,8 @@ ALLOW_REGISTRATION = _env_bool('ALLOW_REGISTRATION', True)
 REGISTRATION_RATE_LIMIT = int(os.environ.get('REGISTRATION_RATE_LIMIT', '5'))
 # Max failed login attempts per IP (and per username) per 10 minutes.
 LOGIN_RATE_LIMIT = int(os.environ.get('LOGIN_RATE_LIMIT', '10'))
+# Staff must enrol a second factor before the admin site becomes available.
+STAFF_2FA_REQUIRED = _env_bool('STAFF_2FA_REQUIRED', True)
 # Max rooms one user may create per hour.
 ROOM_CREATION_RATE_LIMIT = int(os.environ.get('ROOM_CREATION_RATE_LIMIT', '10'))
 # Max invite links one owner may mint per hour.

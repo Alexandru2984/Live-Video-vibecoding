@@ -1,5 +1,6 @@
 from asgiref.sync import async_to_sync, sync_to_async
 from channels.testing import WebsocketCommunicator
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TransactionTestCase, override_settings
@@ -77,13 +78,13 @@ class SocketAccessSecurityTests(TransactionTestCase):
     def test_logout_revokes_an_existing_authenticated_socket(self):
         from websocket_project.asgi import application as full_application
         self.client.force_login(self.reader)
-        cookie = self.client.cookies['sessionid'].value
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
 
         async def body():
             reader = WebsocketCommunicator(
                 full_application, '/ws/chat/access_test/', headers=[
                     (b'origin', b'https://video.micutu.com'),
-                    (b'cookie', f'sessionid={cookie}'.encode()),
+                    (b'cookie', f'{settings.SESSION_COOKIE_NAME}={cookie}'.encode()),
                 ],
             )
             self.assertTrue((await reader.connect())[0])
@@ -125,13 +126,13 @@ class SocketAccessSecurityTests(TransactionTestCase):
     def test_foreign_origin_cannot_use_an_authenticated_cookie(self):
         from websocket_project.asgi import application as full_application
         self.client.force_login(self.reader)
-        cookie = self.client.cookies['sessionid'].value
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
 
         async def body():
             reader = WebsocketCommunicator(
                 full_application, '/ws/chat/access_test/', headers=[
                     (b'origin', b'https://attacker.example'),
-                    (b'cookie', f'sessionid={cookie}'.encode()),
+                    (b'cookie', f'{settings.SESSION_COOKIE_NAME}={cookie}'.encode()),
                 ],
             )
             self.assertFalse((await reader.connect())[0])
@@ -141,13 +142,13 @@ class SocketAccessSecurityTests(TransactionTestCase):
     def test_insecure_or_local_origins_are_rejected_in_production(self):
         from websocket_project.asgi import application as full_application
         self.client.force_login(self.reader)
-        cookie = self.client.cookies['sessionid'].value
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
 
         async def body():
             for origin in (b'http://video.micutu.com', b'https://localhost:443'):
                 reader = WebsocketCommunicator(
                     full_application, '/ws/chat/access_test/', headers=[
-                        (b'origin', origin), (b'cookie', f'sessionid={cookie}'.encode()),
+                        (b'origin', origin), (b'cookie', f'{settings.SESSION_COOKIE_NAME}={cookie}'.encode()),
                     ],
                 )
                 self.assertFalse((await reader.connect())[0])

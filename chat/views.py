@@ -8,12 +8,9 @@ import secrets
 import time
 from xml.sax.saxutils import escape as xml_escape
 
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
-from redis.exceptions import RedisError
 from django.conf import settings
 from django.contrib import messages as flash
-from django.contrib.auth import get_user_model, login, logout, views as auth_views
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.contrib.staticfiles import finders
@@ -26,39 +23,24 @@ from django.db.models import BigIntegerField, Count, Exists, F, Max, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils import timezone
-from django.utils.http import content_disposition_header, url_has_allowed_host_and_scheme
+from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_http_methods
 
 from .consumers import _presence_list
-from .forms import RegistrationForm
-from .groups import room_group_name
+from .groups import notify_room, room_group_name
 from .models import (
-    ALLOWED_REACTIONS, ChatRoom, Message, MessageReaction, MessageReport,
-    RoomPreference, SavedMessage, UserProfile,
+    ALLOWED_REACTIONS, ChatRoom, Message, MessageReport, RoomPreference,
+    SavedMessage, UserProfile,
 )
-from .security import (
-    bump_rate as _bump_rate, client_ip as _client_ip, login_rate_blocked, login_rate_keys,
-    parse_id, valid_text,
-)
+from .security import bump_rate as _bump_rate, parse_id, valid_text
 
 logger = logging.getLogger(__name__)
 
 
-def notify_room(room_id, event):
-    """Publish committed room changes without undoing a successful database operation."""
-    try:
-        async_to_sync(get_channel_layer().group_send)(room_group_name(room_id), event)
-    except (RedisError, TimeoutError):
-        logger.warning('A room notification could not be delivered.')
-
-
 # How many messages a history page returns.
 HISTORY_PAGE_SIZE = 30
-
-# Failed-login window (seconds) for the per-IP/per-username counters.
-LOGIN_RATE_WINDOW = 600
 
 # Signed invite links for private rooms.
 INVITE_SALT = 'chat.room-invite'
@@ -66,7 +48,6 @@ INVITE_MAX_AGE = 7 * 24 * 3600  # seconds
 
 # Strict ASCII room name pattern (prevents Unicode homograph spoofing).
 ROOM_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
-HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
 
 
 def _serialize_message(m):
@@ -733,94 +714,6 @@ def user_profile_json(request, username):
 
 
 @login_required
-def profile_view(request):
-    """Self-service user profile page with custom status, bio, avatar color, and stats."""
-    if request.method == 'POST':
-        profile, _ = UserProfile.objects.get_or_create(user=request.user)
-        profile.bio = (request.POST.get('bio') or '').strip()[:300]
-        profile.status_emoji = (request.POST.get('status_emoji') or '').strip()[:16]
-        profile.status_text = (request.POST.get('status_text') or '').strip()[:80]
-        raw_color = (request.POST.get('avatar_color') or '').strip()
-        profile.avatar_color = raw_color if HEX_COLOR_RE.fullmatch(raw_color) else ''
-        if 'dm_preference' in request.POST:
-            profile.allow_new_direct_messages = (
-                request.POST.get('allow_new_direct_messages') == 'on'
-            )
-        profile.save()
-        flash.success(request, 'Profilul tău a fost actualizat.')
-        return redirect('chat:profile')
-
-    profile = UserProfile.objects.filter(user=request.user).first()
-    if profile is None:
-        profile = UserProfile(user=request.user)
-    stats = {
-        'messages_sent': Message.objects.filter(user=request.user).count(),
-        'rooms_owned': ChatRoom.objects.filter(owner=request.user).count(),
-        'rooms_joined': request.user.joined_rooms.count(),
-        'reactions_received': MessageReaction.objects.filter(message__user=request.user).count(),
-    }
-    return render(request, 'registration/profile.html', {
-        'profile': profile,
-        'stats': stats,
-    })
-
-
-@login_required
-def account_export(request):
-    """Self-service GDPR/privacy export of the user's own account data and messages."""
-    if _bump_rate(f'account-export:{request.user.pk}', 60) > 3:
-        return JsonResponse({'error': 'Prea multe exporturi.'}, status=429)
-    profile = UserProfile.objects.filter(user=request.user).first()
-    own_messages = list(
-        Message.objects.filter(user=request.user)
-        .select_related('room')
-        .order_by('-id')[:1001]
-    )
-    payload = {
-        'username': request.user.username,
-        'email': request.user.email,
-        'date_joined': timezone.localtime(request.user.date_joined).isoformat(),
-        'profile': {
-            'bio': profile.bio if profile else '',
-            'status_emoji': profile.status_emoji if profile else '',
-            'status_text': profile.status_text if profile else '',
-            'avatar_color': profile.avatar_color if profile else '',
-            'allow_new_direct_messages': profile.allow_new_direct_messages if profile else True,
-        },
-        'owned_rooms': list(
-            ChatRoom.objects.filter(owner=request.user).values_list('name', flat=True)
-        ),
-        'room_preferences': list(RoomPreference.objects.filter(user=request.user).values(
-            'room__name', 'is_favorite', 'last_read_id',
-        )),
-        'saved_message_ids': list(SavedMessage.objects.filter(user=request.user).values_list(
-            'message_id', flat=True,
-        )),
-        'reports': list(MessageReport.objects.filter(reporter=request.user).values(
-            'message_id', 'category', 'details',
-        )),
-        'messages_truncated': len(own_messages) > 1000,
-        'messages': [
-            {
-                'id': m.id,
-                'room': m.room.name,
-                'content': m.content,
-                'timestamp': timezone.localtime(m.timestamp).isoformat(),
-            }
-            for m in own_messages[:1000]
-        ],
-    }
-    resp = HttpResponse(
-        json.dumps(payload, ensure_ascii=False, indent=2),
-        content_type='application/json; charset=utf-8',
-    )
-    resp['Content-Disposition'] = content_disposition_header(
-        True, f'{request.user.username}-data-export.json',
-    )
-    return resp
-
-
-@login_required
 @require_http_methods(['POST'])
 def room_delete(request, room_name):
     """Owner-only: delete the room (messages cascade) and evict live clients."""
@@ -832,45 +725,6 @@ def room_delete(request, room_name):
     chat_room.delete()
     notify_room(room_id, {'type': 'room_deleted'})
     return JsonResponse({'success': True})
-
-
-def register(request):
-    """Public self-registration with per-IP rate limiting."""
-    if not settings.ALLOW_REGISTRATION:
-        return HttpResponseForbidden('Înregistrarea este dezactivată.')
-    if request.user.is_authenticated:
-        return redirect('chat:index')
-
-    next_url = request.POST.get('next', request.GET.get('next', ''))
-    if not url_has_allowed_host_and_scheme(
-        next_url, {request.get_host()}, require_https=request.is_secure(),
-    ):
-        next_url = ''
-    rate_error = None
-    if request.method == 'POST':
-        ip = _client_ip(request)
-        cache_key = f'registration-rl:{ip}'
-        attempts = _bump_rate(f'registration-attempts:{ip}', 3600)
-        if (cache.get(cache_key, 0) >= settings.REGISTRATION_RATE_LIMIT
-                or attempts > max(settings.REGISTRATION_RATE_LIMIT * 4, 20)):
-            rate_error = 'Prea multe înregistrări de la această adresă. Încearcă mai târziu.'
-            form = RegistrationForm()
-        else:
-            form = RegistrationForm(request.POST)
-            if form.is_valid():
-                user = form.save()
-                # Count only successful registrations against the limit.
-                _bump_rate(cache_key, 3600)
-                login(request, user)
-                return redirect(next_url or 'chat:index')
-    else:
-        form = RegistrationForm()
-
-    return render(request, 'registration/register.html', {
-        'form': form,
-        'rate_error': rate_error,
-        'next': next_url,
-    })
 
 
 def healthz(request):
@@ -994,106 +848,3 @@ def ice_servers(request):
             # Relay-only: peers never see each other's addresses.
             return JsonResponse({'iceServers': servers, 'iceTransportPolicy': 'relay'})
     return JsonResponse({'iceServers': servers})
-
-
-class CustomLoginView(auth_views.LoginView):
-    """Login with brute-force protection.
-
-    Failed attempts are counted per client IP and per target username (so a
-    distributed attack on one account is also slowed). Successful logins are
-    never counted; a blocked attempt is not counted either.
-    """
-
-    template_name = 'registration/login.html'
-    redirect_authenticated_user = True
-
-    def post(self, request, *args, **kwargs):
-        self._rate_keys = login_rate_keys(request)
-        if login_rate_blocked(self._rate_keys):
-            kwargs = self.get_form_kwargs()
-            kwargs.pop('data', None)
-            kwargs.pop('files', None)
-            form = self.get_form_class()(**kwargs)
-            return self.render_to_response(self.get_context_data(
-                form=form, rate_error='Prea multe încercări eșuate. Așteaptă câteva minute.',
-            ))
-        return super().post(request, *args, **kwargs)
-
-    def form_invalid(self, form):
-        for key in getattr(self, '_rate_keys', []):
-            _bump_rate(key, LOGIN_RATE_WINDOW)
-        return super().form_invalid(form)
-
-    def get_success_url(self):
-        return self.get_redirect_url() or reverse_lazy('chat:index')
-
-
-class CustomLogoutView(auth_views.LogoutView):
-    next_page = reverse_lazy('chat:index')
-
-
-class CustomPasswordChangeView(auth_views.PasswordChangeView):
-    template_name = 'registration/password_change.html'
-    success_url = reverse_lazy('chat:index')
-
-    def post(self, request, *args, **kwargs):
-        self._rate_keys = [
-            f'pwchange-rl:user:{request.user.pk}',
-            f'pwchange-rl:ip:{_client_ip(request)}',
-        ]
-        if any(cache.get(k, 0) >= settings.LOGIN_RATE_LIMIT for k in self._rate_keys):
-            kwargs = self.get_form_kwargs()
-            kwargs.pop('data', None)
-            kwargs.pop('files', None)
-            form = self.get_form_class()(**kwargs)
-            return self.render_to_response(self.get_context_data(
-                form=form, rate_error='Prea multe încercări eșuate. Așteaptă câteva minute.',
-            ))
-        return super().post(request, *args, **kwargs)
-
-    def form_invalid(self, form):
-        for key in getattr(self, '_rate_keys', []):
-            _bump_rate(key, LOGIN_RATE_WINDOW)
-        return super().form_invalid(form)
-
-    def form_valid(self, form):
-        flash.success(self.request, 'Parola a fost schimbată.')
-        return super().form_valid(form)
-
-
-@login_required
-def delete_account(request):
-    """Self-service account deletion; requires the current password.
-
-    Hard delete: the user's messages and private owned rooms cascade with the
-    account, so the data actually leaves the database and private rooms never
-    become orphaned without an owner.
-    """
-    error = None
-    if request.method == 'POST':
-        rate_keys = [
-            f'delacc-rl:user:{request.user.pk}',
-            f'delacc-rl:ip:{_client_ip(request)}',
-        ]
-        if any(cache.get(k, 0) >= settings.LOGIN_RATE_LIMIT for k in rate_keys):
-            error = 'Prea multe încercări eșuate. Așteaptă câteva minute.'
-        elif request.user.check_password(request.POST.get('password', '')):
-            user = request.user
-            with transaction.atomic():
-                private_rooms = list(
-                    ChatRoom.objects.filter(
-                        Q(owner=user, is_private=True) | Q(dm_user_low=user) | Q(dm_user_high=user)
-                    ).values_list('pk', flat=True)
-                )
-                ChatRoom.objects.filter(owner=user, is_private=True).delete()
-                user.delete()
-            logout(request)
-            for room_id in private_rooms:
-                notify_room(room_id, {'type': 'room_deleted'})
-            flash.success(request, 'Contul și mesajele tale au fost șterse definitiv.')
-            return redirect('chat:index')
-        else:
-            for k in rate_keys:
-                _bump_rate(k, LOGIN_RATE_WINDOW)
-            error = 'Parolă incorectă.'
-    return render(request, 'registration/delete_account.html', {'error': error})

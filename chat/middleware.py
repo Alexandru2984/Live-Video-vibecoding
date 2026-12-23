@@ -1,8 +1,12 @@
 import secrets
+import time
 
+from django.db import IntegrityError
+from django.utils import timezone
 from django.utils.cache import patch_cache_control, patch_vary_headers
 
 from .context import indexable_page
+from .models import DeviceSession
 from .security import trusted_proxy
 
 
@@ -14,6 +18,32 @@ class TrustedProxyMiddleware:
         # Only the configured proxy may tell Django that TLS terminated upstream.
         if not trusted_proxy(request.META.get('REMOTE_ADDR', '')):
             request.META.pop('HTTP_X_FORWARDED_PROTO', None)
+        return self.get_response(request)
+
+
+class DeviceSessionMiddleware:
+    """Keep the account's list of active logins current without a write per request."""
+
+    REFRESH_SECONDS = 300
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated and request.session.session_key:
+            now = int(time.time())
+            if now - request.session.get('seen_at', 0) >= self.REFRESH_SECONDS:
+                request.session['seen_at'] = now
+                try:
+                    DeviceSession.objects.update_or_create(
+                        session_id=request.session.session_key,
+                        defaults={
+                            'user': request.user, 'last_seen': timezone.now(),
+                            'user_agent': request.META.get('HTTP_USER_AGENT', '')[:255],
+                        },
+                    )
+                except IntegrityError:
+                    pass  # The session ended in a concurrent request.
         return self.get_response(request)
 
 

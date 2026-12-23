@@ -1,9 +1,11 @@
 from django.contrib import admin
 from django.utils import timezone
-from .forms import RateLimitedAdminAuthenticationForm
+from .account_views import staff_has_permission, staff_login
 from .models import ChatRoom, Message, MessageReaction, MessageReport, Poll, PollOption, UserProfile
 
-admin.site.login_form = RateLimitedAdminAuthenticationForm
+# One login path: a separate admin form would bypass the second factor and its limits.
+admin.site.login = staff_login
+admin.site.has_permission = staff_has_permission
 
 
 @admin.register(ChatRoom)

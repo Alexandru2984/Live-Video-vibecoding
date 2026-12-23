@@ -1,0 +1,5 @@
+{% extends 'chat/base.html' %}
+{% block title %}Acces interzis{% endblock %}
+{% block content %}
+<div class="error-page"><h1>Nu ai acces aici.</h1><p>Pagina este rezervată altor conturi.</p><a href="{% url 'chat:index' %}" class="btn btn-primary">Înapoi la camere</a></div>
+{% endblock %}

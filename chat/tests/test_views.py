@@ -43,13 +43,13 @@ class RegistrationViewTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertFalse(User.objects.filter(username='mismatch').exists())
 
-    def test_duplicate_email_rejected(self):
+    def test_duplicate_email_is_not_disclosed(self):
         User.objects.create_user('first', email='dup@example.com', password=STRONG)
         resp = self.client.post('/register/', {
             'username': 'second', 'email': 'dup@example.com', 'password1': STRONG, 'password2': STRONG,
         })
-        self.assertEqual(resp.status_code, 200)
-        self.assertFalse(User.objects.filter(username='second').exists())
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(User.objects.filter(username='second').exists())
 
     @override_settings(REGISTRATION_RATE_LIMIT=1)
     def test_rate_limited_per_ip(self):

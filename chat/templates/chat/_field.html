@@ -1,0 +1,5 @@
+<div class="field{% if field.errors %} has-error{% endif %}">
+    <label for="{{ field.id_for_label }}">{{ label|default:field.label }}</label>
+    <input type="{{ type|default:'password' }}" name="{{ field.html_name }}" id="{{ field.id_for_label }}" autocomplete="{{ autocomplete|default:'new-password' }}"{% if type %} value="{{ field.value|default:'' }}"{% endif %}{% if not optional %} required{% endif %}{% if field.errors or hint %} aria-describedby="{{ field.id_for_label }}-note"{% endif %}{% if field.errors %} aria-invalid="true"{% endif %}{% if maxlength %} maxlength="{{ maxlength }}"{% endif %}{% if autofocus %} autofocus{% endif %}>
+    {% if field.errors or hint %}<p class="field-note" id="{{ field.id_for_label }}-note">{% if field.errors %}{{ field.errors|join:" " }}{% else %}{{ hint }}{% endif %}</p>{% endif %}
+</div>

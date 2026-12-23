@@ -1,0 +1,19 @@
+{% extends 'chat/base.html' %}
+{% block title %}Recuperează contul{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<section class="auth-card">
+    <h1>Ai uitat parola?</h1>
+    <p class="lead">Folosește unul dintre codurile de recuperare salvate din pagina Securitate și alege o parolă nouă.</p>
+    {% if error %}<p class="note note-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post">{% csrf_token %}
+        <div class="field"><label for="username">Nume utilizator</label><input id="username" name="username" value="{{ username }}" autocomplete="username" maxlength="150" required></div>
+        <div class="field"><label for="code">Cod de recuperare</label><input class="code-input" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="ABCDE-FGHJK" required></div>
+        {% if form %}{% include 'chat/_field.html' with field=form.new_password1 label='Parolă nouă' %}{% include 'chat/_field.html' with field=form.new_password2 label='Confirmă parola nouă' %}{% else %}
+        <div class="field"><label for="id_new_password1">Parolă nouă</label><input type="password" id="id_new_password1" name="new_password1" autocomplete="new-password" required></div>
+        <div class="field"><label for="id_new_password2">Confirmă parola nouă</label><input type="password" id="id_new_password2" name="new_password2" autocomplete="new-password" required></div>{% endif %}
+        <button class="btn btn-primary btn-wide" type="submit">Schimbă parola</button>
+    </form>
+    <p class="auth-switch">Ți-ai amintit-o? <a href="{% url 'chat:login' %}">Conectează-te</a></p>
+</section>
+{% endblock %}

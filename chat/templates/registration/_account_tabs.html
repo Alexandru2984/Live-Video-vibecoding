@@ -1,0 +1,5 @@
+<nav class="tabs" aria-label="Contul meu">
+    <a href="{% url 'chat:profile' %}"{% if tab == 'profile' %} aria-current="page"{% endif %}>Profil</a>
+    <a href="{% url 'chat:security' %}"{% if tab == 'security' %} aria-current="page"{% endif %}>Securitate</a>
+    <a href="{% url 'chat:saved_messages' %}"{% if tab == 'saved' %} aria-current="page"{% endif %}>Mesaje salvate</a>
+</nav>

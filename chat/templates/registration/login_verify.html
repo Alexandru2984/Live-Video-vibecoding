@@ -1,0 +1,15 @@
+{% extends 'chat/base.html' %}
+{% block title %}Verificare în doi pași{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<section class="auth-card">
+    <h1>Încă un pas.</h1>
+    <p class="lead">Scrie codul din aplicația de autentificare sau unul dintre codurile de recuperare.</p>
+    {% if error %}<p class="note note-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post">{% csrf_token %}
+        <div class="field"><label for="code">Cod de verificare</label><input class="code-input" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="32" required autofocus></div>
+        <button class="btn btn-primary btn-wide" type="submit">Verifică</button>
+    </form>
+    <p class="auth-switch"><a href="{% url 'chat:login' %}">Înapoi la conectare</a></p>
+</section>
+{% endblock %}

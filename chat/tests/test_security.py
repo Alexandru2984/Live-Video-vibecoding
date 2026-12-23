@@ -1,6 +1,7 @@
 import json
 from html.parser import HTMLParser
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -169,7 +170,7 @@ class InviteConsentSecurityTests(TestCase):
         self.assertFalse(room.members.filter(pk=reader.pk).exists())
         self.assertEqual(client.post(path).status_code, 403)
         self.assertFalse(room.members.filter(pk=reader.pk).exists())
-        self.assertEqual(client.post(path, HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value).status_code, 302)
+        self.assertEqual(client.post(path, HTTP_X_CSRFTOKEN=client.cookies[settings.CSRF_COOKIE_NAME].value).status_code, 302)
         self.assertTrue(room.members.filter(pk=reader.pk).exists())
 
     def test_invite_cannot_grant_access_to_a_recreated_room(self):
@@ -216,10 +217,13 @@ class AuthenticationBoundaryTests(TestCase):
         from django.test import override_settings
         User.objects.create_user('staff_victim', password='SecureLocalTest-2026!', is_staff=True)
         with override_settings(LOGIN_RATE_LIMIT=1):
-            self.client.post('/admin/login/', {'username': 'staff_victim', 'password': 'wrong'})
-            response = self.client.post('/admin/login/', {
-                'username': 'staff_victim', 'password': 'SecureLocalTest-2026!', 'next': '/admin/',
-            })
+            # The admin has no credential form of its own; everything goes through /login/.
+            credentials = {'username': 'staff_victim', 'password': 'SecureLocalTest-2026!'}
+            direct = self.client.post('/admin/login/', credentials)
+            self.assertRedirects(direct, '/login/?next=/admin/')
+            self.assertNotIn('_auth_user_id', self.client.session)
+            self.client.post('/login/?next=/admin/', credentials | {'password': 'wrong'})
+            response = self.client.post('/login/?next=/admin/', credentials)
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
 

@@ -1,6 +1,7 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
+from django.contrib.sessions.models import Session
 
 ALLOWED_REACTIONS = ('👍', '❤️', '😂', '🔥', '😮', '😢', '🎉', '💯')
 
@@ -275,3 +276,45 @@ class PollVote(models.Model):
 
     def __str__(self):
         return f'{self.user.username} -> {self.option_id} (poll {self.poll_id})'
+
+
+class TwoFactor(models.Model):
+    """A TOTP second factor. It protects the login only once ``confirmed_at`` is set."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='two_factor')
+    encrypted_secret = models.CharField(max_length=255)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    # The newest accepted time step; an observed code must not be usable twice.
+    last_step = models.PositiveBigIntegerField(default=0)
+
+    def __str__(self):
+        return f'2FA {self.user.username}'
+
+
+class RecoveryCode(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='recovery_codes')
+    code_hash = models.CharField(max_length=64)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'code_hash'], name='chat_unique_recovery_code'),
+        ]
+
+
+class DeviceSession(models.Model):
+    """Describes a login so its owner can recognise and revoke it.
+
+    The row follows the Django session: logout and expiry cleanup remove both.
+    """
+
+    session = models.OneToOneField(
+        Session, primary_key=True, on_delete=models.CASCADE, related_name='device',
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='device_sessions')
+    user_agent = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-last_seen']
