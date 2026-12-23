@@ -6,17 +6,17 @@ import threading
 import time
 from collections import Counter, defaultdict, deque
 from importlib import import_module
+from types import SimpleNamespace
 
-from channels.auth import get_user
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user, get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from .groups import room_group_name
+from .groups import room_group_name, user_group_name
 from .security import bump_rate, valid_id, valid_text
 from .models import (
     ALLOWED_REACTIONS,
@@ -54,6 +54,10 @@ RATE_LIMITS = {
     'poll': (10, 10.0),
     'topic': (10, 10.0),
 }
+
+# Events without message content may rely on a very recent authorization check.
+STATUS_EVENTS = frozenset(('typing', 'presence', 'user_join', 'user_leave', 'call_hand'))
+STATUS_RECHECK_SECONDS = 5.0
 
 # --- Presence ---------------------------------------------------------------
 # Per-process roster: room_group_name -> Counter(username -> open tab count).
@@ -187,36 +191,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def ensure_authorized(self):
         if getattr(self, '_access_revoked', False):
             return False
+        code = await self.revoked_code()
+        if code is not None:
+            self._access_revoked = True
+            await self.close(code=code)
+            return False
+        self._authorized_at = time.monotonic()
+        return True
+
+    @database_sync_to_async
+    def revoked_code(self):
+        """Close code when the session, account or room access is no longer valid."""
         if 'session' in self.scope:
             # Reload the session store: the handshake's cached session survives logout.
             session_store = import_module(settings.SESSION_ENGINE).SessionStore
-            current = await get_user({
-                'session': session_store(session_key=self.scope['session'].session_key),
-            })
+            current = get_user(SimpleNamespace(
+                session=session_store(session_key=self.scope['session'].session_key),
+            ))
             if not current.is_authenticated or current.pk != self.user.pk:
-                self._access_revoked = True
-                await self.close(code=4401)
-                return False
-        access = await self.room_access()
-        if not access:
-            self._access_revoked = True
-            await self.close(code=4404 if access is None else 4403)
-            return False
-        return True
+                return 4401
+        else:
+            current = get_user_model().objects.filter(pk=self.user.pk, is_active=True).first()
+        access = self.check_room(current)
+        if access:
+            return None
+        return 4404 if access is None else 4403
 
     async def dispatch(self, message):
         # Recheck recipients as well as senders; a formerly public room may now be private.
+        kind = message['type']
         if (
-            self.joined and not message['type'].startswith('websocket.')
-            and message['type'] != 'room_deleted'
+            self.joined and not kind.startswith('websocket.') and kind != 'room_deleted'
+            and not (kind == 'member_kicked' and message['username'] == self.user.username)
+            # Status events carry no content. Checking each one against the database would
+            # let a single typing user cost several queries per participant.
             and not (
-                message['type'] == 'member_kicked'
-                and message['username'] == self.user.username
+                kind in STATUS_EVENTS
+                and time.monotonic() - self._authorized_at < STATUS_RECHECK_SECONDS
             )
             and not await self.ensure_authorized()
         ):
             return
         await super().dispatch(message)
+
+    async def session_check(self, event):
+        """Dispatch has already closed the socket if its session was revoked."""
 
     async def connect(self):
         self.room_name = self.scope['url_route']['kwargs']['room_name']
@@ -250,17 +269,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
         self.peer_id = secrets.token_hex(8)
         self.in_call = False
         self.peer_group_name = _peer_group(self.room_group_name, self.peer_id)
+        self._authorized_at = time.monotonic()
+        self.groups_joined = (
+            self.room_group_name, self.peer_group_name, user_group_name(self.user.pk),
+        )
         if not _peer_register(self.room_group_name, self.peer_id, self.user.pk):
             await self.close(code=4429)
             return
         try:
-            await self.channel_layer.group_add(self.room_group_name, self.channel_name)
-            await self.channel_layer.group_add(self.peer_group_name, self.channel_name)
+            for group in self.groups_joined:
+                await self.channel_layer.group_add(group, self.channel_name)
             await self.accept()
         except BaseException:
             _peer_unregister(self.room_group_name, self.peer_id)
-            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
-            await self.channel_layer.group_discard(self.peer_group_name, self.channel_name)
+            for group in self.groups_joined:
+                await self.channel_layer.group_discard(group, self.channel_name)
             raise
         self.joined = True
         logger.debug('User %s connected to room %s', self.user.username, self.room_name)
@@ -299,8 +322,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 {'type': 'user_leave', 'username': self.user.username},
             )
         await self.broadcast_presence()
-        await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
-        await self.channel_layer.group_discard(self.peer_group_name, self.channel_name)
+        for group in self.groups_joined:
+            await self.channel_layer.group_discard(group, self.channel_name)
 
     async def broadcast_presence(self):
         await self.channel_layer.group_send(
@@ -843,8 +866,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def room_access(self):
-        """None: room missing. False: private, not a member. True: welcome."""
         user = get_user_model().objects.filter(pk=self.user.pk, is_active=True).first()
+        return self.check_room(user)
+
+    def check_room(self, user):
+        """None: room missing. False: private, not a member. True: welcome."""
         if user is None or user.username != self.user.username:
             return False
         self.user = user

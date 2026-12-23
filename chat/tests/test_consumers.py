@@ -41,7 +41,7 @@ def peer_of(msgs):
     return next(m['peer_id'] for m in msgs if m.get('type') == 'welcome')
 
 
-class ChatConsumerTests(TransactionTestCase):
+class SocketTestCase(TransactionTestCase):
     def setUp(self):
         cache.clear()
         # Presence/call are module-level registries; isolate them between tests.
@@ -58,6 +58,8 @@ class ChatConsumerTests(TransactionTestCase):
         connected, code = await comm.connect()
         return comm, connected, code
 
+
+class ConnectionConsumerTests(SocketTestCase):
     def test_anonymous_is_rejected(self):
         async def body():
             comm, connected, code = await self._connect(AnonymousUser())
@@ -134,35 +136,6 @@ class ChatConsumerTests(TransactionTestCase):
             await comm.disconnect()
         async_to_sync(body)()
 
-    def test_chat_message_is_broadcast_and_saved(self):
-        async def body():
-            comm, _, _ = await self._connect(self.ana)
-            await drain(comm)
-            await comm.send_json_to({'message': 'hello world'})
-            msgs = await drain(comm)
-            chat_msgs = [m for m in msgs if m.get('type') == 'message']
-            self.assertEqual(len(chat_msgs), 1)
-            self.assertEqual(chat_msgs[0]['message'], 'hello world')
-            self.assertEqual(chat_msgs[0]['username'], 'ana')
-            self.assertIsInstance(chat_msgs[0]['id'], int)
-            self.assertIn('T', chat_msgs[0]['iso'])
-            await comm.disconnect()
-            count = await sync_to_async(Message.objects.filter(content='hello world').count)()
-            self.assertEqual(count, 1)
-        async_to_sync(body)()
-
-    def test_message_length_cap(self):
-        async def body():
-            comm, _, _ = await self._connect(self.ana)
-            await drain(comm)
-            await comm.send_json_to({'message': 'x' * (MAX_MESSAGE_LENGTH + 1)})
-            msgs = await drain(comm)
-            self.assertTrue(any(m.get('type') == 'error' for m in msgs))
-            await comm.disconnect()
-            count = await sync_to_async(Message.objects.count)()
-            self.assertEqual(count, 0)
-        async_to_sync(body)()
-
     def test_rate_limiting(self):
         async def body():
             comm, _, _ = await self._connect(self.ana)
@@ -174,22 +147,6 @@ class ChatConsumerTests(TransactionTestCase):
             saved = await sync_to_async(Message.objects.count)()
             self.assertEqual(saved, RATE_LIMIT_COUNT)
             await comm.disconnect()
-        async_to_sync(body)()
-
-    def test_message_rate_limit_is_shared_across_reconnections(self):
-        async def body():
-            a, _, _ = await self._connect(self.ana)
-            await drain(a)
-            for i in range(RATE_LIMIT_COUNT):
-                await a.send_json_to({'message': f'm{i}'})
-            await drain(a, timeout=0.3)
-            await a.disconnect()
-            b, _, _ = await self._connect(self.ana)
-            await drain(b)
-            await b.send_json_to({'message': 'bypass'})
-            self.assertTrue(any(m.get('type') == 'error' for m in await drain(b)))
-            self.assertEqual(await sync_to_async(Message.objects.count)(), RATE_LIMIT_COUNT)
-            await b.disconnect()
         async_to_sync(body)()
 
     @override_settings(MAX_SOCKET_CONNECTIONS_PER_USER=1)
@@ -207,6 +164,8 @@ class ChatConsumerTests(TransactionTestCase):
             await c.disconnect()
         async_to_sync(body)()
 
+
+class CallConsumerTests(SocketTestCase):
     def test_signaling_requires_both_peers_in_call(self):
         async def body():
             a, _, _ = await self._connect(self.ana)
@@ -221,20 +180,6 @@ class ChatConsumerTests(TransactionTestCase):
                                   'payload': {'type': 'offer', 'sdp': 'x'}})
             self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in await drain(b)))
             self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in await drain(a)))
-            await a.disconnect(); await b.disconnect()
-        async_to_sync(body)()
-
-    def test_typing_flood_is_throttled(self):
-        async def body():
-            a, _, _ = await self._connect(self.ana)
-            b, _, _ = await self._connect(self.john)
-            await drain(a); await drain(b)
-            limit, _ = chat.consumers.RATE_LIMITS['typing']
-            for _ in range(limit + 15):
-                await a.send_json_to({'type': 'typing', 'is_typing': True})
-            b_msgs = await drain(b, timeout=0.5)
-            typing = [m for m in b_msgs if m.get('type') == 'typing']
-            self.assertLessEqual(len(typing), limit)
             await a.disconnect(); await b.disconnect()
         async_to_sync(body)()
 
@@ -410,6 +355,149 @@ class ChatConsumerTests(TransactionTestCase):
             await b.disconnect()
         async_to_sync(body)()
 
+    def test_webrtc_signal_rejects_non_dict_payload_and_self_or_unknown_peer(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            b, _, _ = await self._connect(self.john)
+            a_peer = peer_of(await drain(a))
+            b_peer = peer_of(await drain(b))
+            await a.send_json_to({'type': 'call_join'})
+            await b.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
+            # Non-dict payload must be dropped.
+            await a.send_json_to({
+                'type': 'webrtc_signal', 'to': b_peer, 'kind': 'offer',
+                'payload': 'not-a-dict',
+            })
+            # Self-signalling must be dropped.
+            await a.send_json_to({
+                'type': 'webrtc_signal', 'to': a_peer, 'kind': 'offer',
+                'payload': {'type': 'offer', 'sdp': 'x'},
+            })
+            a_msgs, b_msgs = await drain(a), await drain(b)
+            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in a_msgs))
+            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in b_msgs))
+            await a.disconnect(); await b.disconnect()
+        async_to_sync(body)()
+
+    def test_poll_topic_and_call_hand_flows(self):
+        async def body():
+            self.room.owner = self.ana
+            await sync_to_async(self.room.save)()
+            a, _, _ = await self._connect(self.ana)
+            b, _, _ = await self._connect(self.john)
+            await drain(a); await drain(b)
+
+            # 1) Create a live poll.
+            await a.send_json_to({
+                'type': 'create_poll',
+                'question': 'Limbaj preferat?',
+                'options': ['Python', 'Rust'],
+            })
+            poll_msg = next(m for m in await drain(b) if m.get('type') == 'poll_update')
+            await drain(a)
+            self.assertTrue(poll_msg['is_new'])
+            poll_id = poll_msg['poll']['id']
+            opt_id = poll_msg['poll']['options'][0]['id']
+
+            # 2) Vote on the poll.
+            await b.send_json_to({
+                'type': 'vote_poll',
+                'poll_id': poll_id,
+                'option_id': opt_id,
+            })
+            vote_msg = next(m for m in await drain(a) if m.get('type') == 'poll_update')
+            await drain(b)
+            self.assertEqual(vote_msg['poll']['total_votes'], 1)
+            self.assertEqual(vote_msg['poll']['options'][0]['voters'], ['john'])
+
+            # 3) Close poll.
+            await a.send_json_to({'type': 'close_poll', 'poll_id': poll_id})
+            close_msg = next(m for m in await drain(b) if m.get('type') == 'poll_update')
+            await drain(a)
+            self.assertTrue(close_msg['poll']['is_closed'])
+
+            # 4) Set room topic (owner allowed; non-owner ignored).
+            await b.send_json_to({'type': 'set_topic', 'topic': 'nope'})
+            self.assertFalse(any(m.get('type') == 'room_topic' for m in await drain(a)))
+
+            await a.send_json_to({'type': 'set_topic', 'topic': 'Anunt important'})
+            topic_msg = next(m for m in await drain(b) if m.get('type') == 'room_topic')
+            await drain(a)
+            self.assertEqual(topic_msg['topic'], 'Anunt important')
+
+            # 5) Hand raise in call.
+            await a.send_json_to({'type': 'call_join'})
+            await drain(a); await drain(b)
+            await a.send_json_to({'type': 'call_hand', 'raised': True})
+            hand_msg = next(m for m in await drain(b) if m.get('type') == 'call_hand')
+            self.assertTrue(hand_msg['raised'])
+            self.assertEqual(hand_msg['username'], 'ana')
+
+            await a.disconnect(); await b.disconnect()
+        async_to_sync(body)()
+
+
+class MessageConsumerTests(SocketTestCase):
+    def test_chat_message_is_broadcast_and_saved(self):
+        async def body():
+            comm, _, _ = await self._connect(self.ana)
+            await drain(comm)
+            await comm.send_json_to({'message': 'hello world'})
+            msgs = await drain(comm)
+            chat_msgs = [m for m in msgs if m.get('type') == 'message']
+            self.assertEqual(len(chat_msgs), 1)
+            self.assertEqual(chat_msgs[0]['message'], 'hello world')
+            self.assertEqual(chat_msgs[0]['username'], 'ana')
+            self.assertIsInstance(chat_msgs[0]['id'], int)
+            self.assertIn('T', chat_msgs[0]['iso'])
+            await comm.disconnect()
+            count = await sync_to_async(Message.objects.filter(content='hello world').count)()
+            self.assertEqual(count, 1)
+        async_to_sync(body)()
+
+    def test_message_length_cap(self):
+        async def body():
+            comm, _, _ = await self._connect(self.ana)
+            await drain(comm)
+            await comm.send_json_to({'message': 'x' * (MAX_MESSAGE_LENGTH + 1)})
+            msgs = await drain(comm)
+            self.assertTrue(any(m.get('type') == 'error' for m in msgs))
+            await comm.disconnect()
+            count = await sync_to_async(Message.objects.count)()
+            self.assertEqual(count, 0)
+        async_to_sync(body)()
+
+    def test_message_rate_limit_is_shared_across_reconnections(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            await drain(a)
+            for i in range(RATE_LIMIT_COUNT):
+                await a.send_json_to({'message': f'm{i}'})
+            await drain(a, timeout=0.3)
+            await a.disconnect()
+            b, _, _ = await self._connect(self.ana)
+            await drain(b)
+            await b.send_json_to({'message': 'bypass'})
+            self.assertTrue(any(m.get('type') == 'error' for m in await drain(b)))
+            self.assertEqual(await sync_to_async(Message.objects.count)(), RATE_LIMIT_COUNT)
+            await b.disconnect()
+        async_to_sync(body)()
+
+    def test_typing_flood_is_throttled(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            b, _, _ = await self._connect(self.john)
+            await drain(a); await drain(b)
+            limit, _ = chat.consumers.RATE_LIMITS['typing']
+            for _ in range(limit + 15):
+                await a.send_json_to({'type': 'typing', 'is_typing': True})
+            b_msgs = await drain(b, timeout=0.5)
+            typing = [m for m in b_msgs if m.get('type') == 'typing']
+            self.assertLessEqual(len(typing), limit)
+            await a.disconnect(); await b.disconnect()
+        async_to_sync(body)()
+
     def test_delete_own_message(self):
         async def body():
             a, _, _ = await self._connect(self.ana)
@@ -468,31 +556,6 @@ class ChatConsumerTests(TransactionTestCase):
             a_msgs, b_msgs = await drain(a), await drain(b)
             self.assertTrue(any(m.get('type') == 'typing' and m.get('username') == 'ana' for m in b_msgs))
             self.assertFalse(any(m.get('type') == 'typing' for m in a_msgs))
-            await a.disconnect(); await b.disconnect()
-        async_to_sync(body)()
-
-    def test_webrtc_signal_rejects_non_dict_payload_and_self_or_unknown_peer(self):
-        async def body():
-            a, _, _ = await self._connect(self.ana)
-            b, _, _ = await self._connect(self.john)
-            a_peer = peer_of(await drain(a))
-            b_peer = peer_of(await drain(b))
-            await a.send_json_to({'type': 'call_join'})
-            await b.send_json_to({'type': 'call_join'})
-            await drain(a); await drain(b)
-            # Non-dict payload must be dropped.
-            await a.send_json_to({
-                'type': 'webrtc_signal', 'to': b_peer, 'kind': 'offer',
-                'payload': 'not-a-dict',
-            })
-            # Self-signalling must be dropped.
-            await a.send_json_to({
-                'type': 'webrtc_signal', 'to': a_peer, 'kind': 'offer',
-                'payload': {'type': 'offer', 'sdp': 'x'},
-            })
-            a_msgs, b_msgs = await drain(a), await drain(b)
-            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in a_msgs))
-            self.assertFalse(any(m.get('type') == 'webrtc_signal' for m in b_msgs))
             await a.disconnect(); await b.disconnect()
         async_to_sync(body)()
 
@@ -565,63 +628,6 @@ class ChatConsumerTests(TransactionTestCase):
             await drain(a)
             self.assertTrue(b_pin['is_pinned'])
             self.assertEqual(b_pin['id'], m1['id'])
-
-            await a.disconnect(); await b.disconnect()
-        async_to_sync(body)()
-
-    def test_poll_topic_and_call_hand_flows(self):
-        async def body():
-            self.room.owner = self.ana
-            await sync_to_async(self.room.save)()
-            a, _, _ = await self._connect(self.ana)
-            b, _, _ = await self._connect(self.john)
-            await drain(a); await drain(b)
-
-            # 1) Create a live poll.
-            await a.send_json_to({
-                'type': 'create_poll',
-                'question': 'Limbaj preferat?',
-                'options': ['Python', 'Rust'],
-            })
-            poll_msg = next(m for m in await drain(b) if m.get('type') == 'poll_update')
-            await drain(a)
-            self.assertTrue(poll_msg['is_new'])
-            poll_id = poll_msg['poll']['id']
-            opt_id = poll_msg['poll']['options'][0]['id']
-
-            # 2) Vote on the poll.
-            await b.send_json_to({
-                'type': 'vote_poll',
-                'poll_id': poll_id,
-                'option_id': opt_id,
-            })
-            vote_msg = next(m for m in await drain(a) if m.get('type') == 'poll_update')
-            await drain(b)
-            self.assertEqual(vote_msg['poll']['total_votes'], 1)
-            self.assertEqual(vote_msg['poll']['options'][0]['voters'], ['john'])
-
-            # 3) Close poll.
-            await a.send_json_to({'type': 'close_poll', 'poll_id': poll_id})
-            close_msg = next(m for m in await drain(b) if m.get('type') == 'poll_update')
-            await drain(a)
-            self.assertTrue(close_msg['poll']['is_closed'])
-
-            # 4) Set room topic (owner allowed; non-owner ignored).
-            await b.send_json_to({'type': 'set_topic', 'topic': 'nope'})
-            self.assertFalse(any(m.get('type') == 'room_topic' for m in await drain(a)))
-
-            await a.send_json_to({'type': 'set_topic', 'topic': 'Anunt important'})
-            topic_msg = next(m for m in await drain(b) if m.get('type') == 'room_topic')
-            await drain(a)
-            self.assertEqual(topic_msg['topic'], 'Anunt important')
-
-            # 5) Hand raise in call.
-            await a.send_json_to({'type': 'call_join'})
-            await drain(a); await drain(b)
-            await a.send_json_to({'type': 'call_hand', 'raised': True})
-            hand_msg = next(m for m in await drain(b) if m.get('type') == 'call_hand')
-            self.assertTrue(hand_msg['raised'])
-            self.assertEqual(hand_msg['username'], 'ana')
 
             await a.disconnect(); await b.disconnect()
         async_to_sync(body)()
