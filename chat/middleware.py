@@ -75,7 +75,9 @@ class ContentSecurityPolicyMiddleware:
             response.setdefault('X-Robots-Tag', 'noindex, nofollow')
         is_invite = request.path.startswith('/join/')
         if is_invite:
-            response['Referrer-Policy'] = 'no-referrer'
+            # Keeps the token from other sites. "no-referrer" would also make browsers send
+            # "Origin: null" with the form, which CSRF protection rejects.
+            response['Referrer-Policy'] = 'same-origin'
             response['X-Robots-Tag'] = 'noindex, nofollow'
         if is_invite or (getattr(request, 'user', None) and request.user.is_authenticated):
             # Authenticated lobby/API responses can include private rooms and TURN credentials.
