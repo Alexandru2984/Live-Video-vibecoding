@@ -29,8 +29,7 @@ jobs:
       - name: Python and JavaScript syntax checks
         run: |
           pipx run --spec ruff==0.15.21 ruff check .
-          node --check chat/static/js/lobby.js
-          node --check chat/static/sw.js
+          find chat/static -name '*.js' -print0 | xargs -0 -n1 node --check
 
   audit:
     runs-on: ubuntu-latest
@@ -71,7 +70,7 @@ jobs:
           python manage.py makemigrations --check --dry-run
           python manage.py collectstatic --noinput -v 0
       - name: Run tests
-        run: python manage.py test -v 2
+        run: python manage.py test --parallel auto
       - name: Verify SQLite backup and missing-source handling
         if: matrix.python-version == '3.14'
         run: |
@@ -114,6 +113,10 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        flow: [conversation, media, call, moderation]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -122,5 +125,5 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt playwright==1.65.1
       - run: python -m playwright install --with-deps chromium
-      - name: Verify mobile chat, moderation and WebRTC media
-        run: python scripts/browser_smoke.py
+      - name: Verify the ${{ matrix.flow }} flow in Chromium
+        run: python scripts/browser_smoke.py ${{ matrix.flow }}
