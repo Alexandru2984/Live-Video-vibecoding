@@ -189,11 +189,15 @@ DATABASES = {
 # Use Redis in production (survives restarts, scales across workers/processes).
 # Falls back to the in-memory layer for local dev when REDIS_URL is unset.
 REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+# Every Redis key starts with this namespace. Redis is shared between
+# applications and its ACL only lets this one touch keys under it.
+REDIS_NAMESPACE = 'video'
 if REDIS_URL:
     CHANNEL_LAYERS = {
         'default': {
             'BACKEND': 'channels_redis.core.RedisChannelLayer',
-            'CONFIG': {'hosts': [REDIS_URL]},
+            # channels-redis appends channel names directly to the prefix.
+            'CONFIG': {'hosts': [REDIS_URL], 'prefix': f'{REDIS_NAMESPACE}:asgi:'},
         }
     }
 else:
@@ -359,6 +363,7 @@ if REDIS_URL:
         'default': {
             'BACKEND': 'django.core.cache.backends.redis.RedisCache',
             'LOCATION': REDIS_URL,
+            'KEY_PREFIX': REDIS_NAMESPACE,
         }
     }
 else:
