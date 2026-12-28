@@ -305,7 +305,12 @@ def security_view(request):
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'enable':
-            if _bump_rate(f'login-2fa:{user.pk}', LOGIN_RATE_WINDOW) > settings.LOGIN_RATE_LIMIT:
+            # The recovery codes issued below can set a new password, so an open
+            # session alone must not be enough to get them.
+            error = _password_confirmed(request)
+            if error is not None:
+                pass
+            elif _bump_rate(f'login-2fa:{user.pk}', LOGIN_RATE_WINDOW) > settings.LOGIN_RATE_LIMIT:
                 error = RATE_MESSAGE
             elif two_factor.verify_totp(user, request.POST.get('code', '')[:16], confirm=True):
                 codes = two_factor.generate_recovery_codes(user)

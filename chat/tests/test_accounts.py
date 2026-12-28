@@ -124,10 +124,22 @@ class TwoFactorTests(AccountCase):
         self.assertEqual(page.context['setup_secret'],
                          self.client.get('/account/security/?setup').context['setup_secret'])
         code = pyotp.TOTP(page.context['setup_secret']).now()
-        done = self.client.post('/account/security/', {'action': 'enable', 'code': code})
+        done = self.client.post('/account/security/', {
+            'action': 'enable', 'code': code, 'password': PASSWORD})
         self.assertEqual(len(done.context['codes']), 10)
         self.assertEqual(other.get('/account/profile/').status_code, 302)
         self.assertEqual(self.client.get('/account/profile/').status_code, 200)
+
+    def test_enabling_requires_the_password(self):
+        self.client.force_login(self.user)
+        secret = self.client.get('/account/security/?setup').context['setup_secret']
+        for data in ({}, {'password': 'wrong'}):
+            page = self.client.post('/account/security/?setup', {
+                'action': 'enable', 'code': pyotp.TOTP(secret).now()} | data)
+            self.assertContains(page, 'Parolă incorectă.')
+            self.assertIsNone(page.context['codes'])
+        self.assertFalse(two_factor.is_enabled(self.user))
+        self.assertEqual(two_factor.remaining_recovery_codes(self.user), 0)
 
     def test_disabling_requires_the_password(self):
         self.enable_factor()
