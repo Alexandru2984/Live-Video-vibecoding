@@ -31,6 +31,7 @@
             <p><code class="secret-key">{{ setup_secret }}</code></p>
             <form method="post" action="?setup" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="enable">
                 <div class="field"><label for="enable-code">Codul din aplicație</label><input class="code-input" id="enable-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></div>
+                <div class="field"><label for="enable-password">Parola ta</label><input type="password" id="enable-password" name="password" autocomplete="current-password" required></div>
                 <button class="btn btn-primary" type="submit">Activează</button>
             </form>
         </div>
