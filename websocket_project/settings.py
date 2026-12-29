@@ -277,7 +277,8 @@ if not DEBUG and 'test' not in sys.argv:
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
         'staticfiles': {
             'BACKEND': 'chat.storage.ModuleStaticFilesStorage',
-            # The proxy and the service account read these; FILE_UPLOAD_PERMISSIONS is for private uploads.
+            # The proxy and the service account read these files.
+            # FILE_UPLOAD_PERMISSIONS below is meant for private uploads.
             'OPTIONS': {'file_permissions_mode': 0o644},
         },
     }
