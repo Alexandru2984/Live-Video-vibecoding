@@ -7,6 +7,7 @@ production does not have. Run these with a file:
 """
 
 import threading
+from functools import partial
 
 import pyotp
 from django.contrib.auth import get_user_model
@@ -70,7 +71,7 @@ class ConcurrencyTests(TransactionTestCase):
         for _ in range(5):
             game = self.new_game()
             moves = together(*(
-                lambda cell=cell: play(self.room, self.host, game.pk, cell) for cell in range(WORKERS)
+                partial(play, self.room, self.host, game.pk, cell) for cell in range(WORKERS)
             ))
             game.refresh_from_db()
             self.assertEqual(sum(move is not None for move in moves), 1)
@@ -81,7 +82,7 @@ class ConcurrencyTests(TransactionTestCase):
         for _ in range(5):
             game = self.new_game()
             joined = together(*(
-                lambda user=user: play(self.room, user, game.pk, None) for user in self.players
+                partial(play, self.room, user, game.pk, None) for user in self.players
             ))
             game.refresh_from_db()
             winners = [user for user, result in zip(self.players, joined, strict=True) if result is not None]
@@ -89,7 +90,7 @@ class ConcurrencyTests(TransactionTestCase):
 
     def test_a_recovery_code_works_once(self):
         for code in two_factor.generate_recovery_codes(self.host)[:5]:
-            used = together(*(lambda: two_factor.use_recovery_code(self.host, code),) * WORKERS)
+            used = together(*[partial(two_factor.use_recovery_code, self.host, code)] * WORKERS)
             self.assertEqual(used.count(True), 1)
         self.assertEqual(RecoveryCode.objects.filter(used_at__isnull=False).count(), 5)
 
@@ -97,7 +98,7 @@ class ConcurrencyTests(TransactionTestCase):
         factor = two_factor.start_enrolment(self.host)
         code = pyotp.TOTP(two_factor.read_secret(factor)).now()
         TwoFactor.objects.update(confirmed_at=timezone.now())
-        used = together(*(lambda: two_factor.verify_totp(self.host, code),) * WORKERS)
+        used = together(*[partial(two_factor.verify_totp, self.host, code)] * WORKERS)
         self.assertEqual(used.count(True), 1)
 
     def test_both_people_open_the_same_direct_conversation(self):
