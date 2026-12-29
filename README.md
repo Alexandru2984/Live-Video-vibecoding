@@ -156,3 +156,7 @@ After an intentional version change, regenerate the assets with `python scripts/
 - `chat/tests/` — domain, HTTP, security, moderation and WebSocket regression tests.
 - `scripts/` — SQLite backup, browser integration smoke test and vendor asset verification.
 - `.github/workflows/ci.yml` — automated checks.
+
+## License
+
+[MIT](LICENSE). The bundled fonts and icons keep their own licenses, stored next to them in `chat/static/`.
