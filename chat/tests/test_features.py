@@ -186,6 +186,11 @@ class UploadTests(MediaTestCase):
         self.assertEqual(self.upload(picture(), kind='text').status_code, 400)
         with mock.patch.object(uploads, 'MAX_JPEG_PIXELS', 1000):
             self.assertEqual(self.upload(picture()).status_code, 400)
+        with mock.patch.object(uploads, 'MAX_IMAGE_BYTES', 100):
+            self.assertEqual(self.upload(picture()).status_code, 400)
+        with mock.patch.object(uploads, 'MAX_VOICE_BYTES', len(WEBM) - 1):
+            voice = SimpleUploadedFile('v.webm', WEBM, 'audio/webm')
+            self.assertEqual(self.upload(voice, kind='voice', duration=3).status_code, 400)
         # Progressive files are buffered whole while decoding, so they have a lower limit.
         self.assertEqual(
             self.upload(picture((4100, 3000), progressive=True)).status_code, 400)

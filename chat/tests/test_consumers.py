@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest import mock
 
 from asgiref.sync import async_to_sync, sync_to_async
 from channels.routing import URLRouter
@@ -482,6 +483,22 @@ class MessageConsumerTests(SocketTestCase):
             self.assertTrue(any(m.get('type') == 'error' for m in await drain(b)))
             self.assertEqual(await sync_to_async(Message.objects.count)(), RATE_LIMIT_COUNT)
             await b.disconnect()
+        async_to_sync(body)()
+
+    def test_frames_of_any_kind_share_one_limit(self):
+        async def body():
+            a, _, _ = await self._connect(self.ana)
+            await drain(a)
+            with mock.patch.dict(chat.consumers.RATE_LIMITS, frame=(3, 10.0)):
+                for _ in range(3):
+                    await a.send_json_to({'type': 'unknown'})
+                await a.send_json_to({'message': 'over the limit'})
+                await drain(a)
+            self.assertEqual(await sync_to_async(Message.objects.count)(), 0)
+            await a.send_json_to({'message': 'within the limit'})
+            await drain(a)
+            self.assertEqual(await sync_to_async(Message.objects.count)(), 1)
+            await a.disconnect()
         async_to_sync(body)()
 
     def test_typing_flood_is_throttled(self):
