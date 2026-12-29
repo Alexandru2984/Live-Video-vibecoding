@@ -10,6 +10,7 @@ import threading
 from io import BytesIO
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -30,6 +31,7 @@ from .moderation import check_slow_mode
 from .security import bump_rate, parse_id, valid_text
 from .serializers import room_messages, serialize_message
 
+User = get_user_model()
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_VOICE_BYTES = 3 * 1024 * 1024
 MAX_VOICE_SECONDS = 180
@@ -47,8 +49,19 @@ MIN_FREE_BYTES = 2 * 1024 ** 3
 _decoder = threading.BoundedSemaphore(1)
 
 
+QUOTA_MESSAGE = 'Ai atins limita de spațiu. Șterge din fișierele vechi.'
+
+
 class UploadError(Exception):
     pass
+
+
+class QuotaExceeded(Exception):
+    pass
+
+
+def stored_bytes(user):
+    return user.attachments.aggregate(total=Sum('size'))['total'] or 0
 
 
 def encode_image(upload, side, square=False):
@@ -123,10 +136,8 @@ def room_upload(request, room_name):
     if bump_rate(f'upload:{request.user.pk}', 600) > 30:
         return JsonResponse({'error': 'Ai trimis prea multe fișiere. Revino în câteva minute.'},
                             status=429)
-    used = request.user.attachments.aggregate(total=Sum('size'))['total'] or 0
-    if used >= settings.UPLOAD_QUOTA_BYTES:
-        return JsonResponse({'error': 'Ai atins limita de spațiu. Șterge din fișierele vechi.'},
-                            status=413)
+    if stored_bytes(request.user) >= settings.UPLOAD_QUOTA_BYTES:
+        return JsonResponse({'error': QUOTA_MESSAGE}, status=413)  # before the costly decoding
     if shutil.disk_usage(settings.DATABASE_PATH.parent).free < MIN_FREE_BYTES:
         return JsonResponse({'error': 'Încărcările sunt oprite temporar.'}, status=503)
     try:
@@ -141,10 +152,19 @@ def room_upload(request, room_name):
     default_storage.save(attachment.path, ContentFile(data))
     try:
         with transaction.atomic():
+            # Uploads of one account wait for each other here: on PostgreSQL for this row, on
+            # SQLite for the write lock that the transaction took when it began. The check above
+            # only sees what was stored before this file was decoded.
+            User.objects.select_for_update().get(pk=request.user.pk)
+            if stored_bytes(request.user) + attachment.size > settings.UPLOAD_QUOTA_BYTES:
+                raise QuotaExceeded
             attachment.message = Message.objects.create(
                 room=room, user=request.user, kind=kind, content=caption, reply_to=parent,
             )
             attachment.save()
+    except QuotaExceeded:
+        default_storage.delete(attachment.path)
+        return JsonResponse({'error': QUOTA_MESSAGE}, status=413)
     except BaseException:
         default_storage.delete(attachment.path)
         raise

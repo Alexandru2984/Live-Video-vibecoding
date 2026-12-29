@@ -188,6 +188,15 @@ DATABASES = {
 # Tests use a database in memory, except the concurrency tests: they need a file, as in production.
 if os.environ.get('DJANGO_TEST_DATABASE_PATH'):
     DATABASES['default']['TEST'] = {'NAME': os.environ['DJANGO_TEST_DATABASE_PATH']}
+# CI repeats the upload race on PostgreSQL, which locks rows and not the whole database.
+if 'test' in sys.argv and os.environ.get('DJANGO_TEST_POSTGRES_HOST'):
+    DATABASES['default'] = {
+        'ENGINE': 'django.db.backends.postgresql',
+        'HOST': os.environ['DJANGO_TEST_POSTGRES_HOST'],
+        'PORT': os.environ.get('DJANGO_TEST_POSTGRES_PORT', '5432'),
+        'NAME': 'postgres', 'USER': 'postgres',
+        'PASSWORD': os.environ.get('DJANGO_TEST_POSTGRES_PASSWORD', ''),
+    }
 
 # Channels configuration
 # Use Redis in production (survives restarts, scales across workers/processes).
