@@ -81,15 +81,35 @@ Chat messages are stored on the server and are available to authorized room part
 
 The existing service is deployed independently from GitHub Actions. Apply changes only during an authorized deployment, with a verified backup and rollback plan.
 
-1. Verify the service's environment, database path and available disk space.
-2. Back up the SQLite database using the established state path. For example, the isolated production database can be backed up with `DJANGO_DATABASE_PATH=/var/lib/video/db.sqlite3 BACKUP_DIR=/path/to/private/backups scripts/backup_db.sh` as an account authorized to read the database. The script refuses missing or uninitialized sources, validates the copy and rotates only completed archives.
-3. Install `requirements.txt` in the service virtual environment. Pillow decodes uploads inside the service process; the pixel limits in `chat/uploads.py` are sized for its 256 MB memory limit. Run `python manage.py check --deploy --fail-level WARNING`, apply migrations and run `python manage.py collectstatic --noinput` with the service's production environment. Production templates use hashed static asset URLs, so collecting assets is required before activating new templates.
-4. Restart only the named application service according to the existing deployment procedure. Verify HTTP health, login and room access, static assets and WebSocket connections through the actual public HTTPS route.
+```bash
+sudo scripts/release.sh                # publish the newest commit of master
+sudo scripts/release.sh --prepare      # build and check it without switching
+sudo scripts/release.sh --rollback     # go back to the release before
+```
+
+### Releases
+
+Each release is a directory with its own source, packages and static files, `/opt/video/releases/<commit>`, and `/opt/video/current` names the live one. The service runs from `current`, and the reverse proxy serves `/static/` from `current/staticfiles`. Nothing is built or collected in the directory that is being served. The script:
+
+1. accepts only a commit of `origin/master` whose CI run succeeded;
+2. builds the release as an unprivileged account and checks that the service and the proxy can read every file;
+3. validates the production settings, applies pending migrations to a copy of the database, compares the models with it, and starts the release on a private port to read its pages;
+4. starts the *running* release on the migrated copy too. Code can go back and the database cannot, so a migration that the running release does not support is refused;
+5. copies the database to `before-migration/` in the state directory if there are migrations, applies them, moves `current` in one rename and restarts the service;
+6. checks that the new process answers, that pages and their static files load, that an anonymous visitor is sent to the login page and that the WebSocket stack works. If not, the previous release comes back.
+
+The last line states the result: `DEPLOYED`, `ALREADY DEPLOYED`, `REFUSED` (nothing was touched), `BLOCKED` (exit code 75: another release is running or CI has not finished), `FAILED, PREVIOUS RELEASE RESTORED` or `FAILED, NEEDS A PERSON`. The live and the previous release are kept.
+
+A migration that is refused because there is no way back needs two releases: first one whose code works with both schemas, then the one that removes the old columns or tables.
+
+`sudo scripts/test_release.sh` runs all of this against a separate service, database and directory. CI runs it for every change.
+
+### Notes
 
 The release that introduces two-step login renames the session cookie, so everyone signs in once more, and staff accounts must enable two-step login at `/account/security/` before opening `/admin/`. Invitation links from releases using name-bound signatures must be regenerated. Existing users, room membership and messages are retained by the database migrations. New migrations add room preferences, saved messages, reports and a profile setting with compatible defaults.
 
 - Health check: `GET /healthz` returns 200 when the database and configured cache are reachable, otherwise 503.
-- History retention: `python manage.py purge_messages --days 90 [--room NAME] [--dry-run]`.
+- History retention: `python manage.py purge_messages --days 90 [--room NAME] [--dry-run]`. Run it as the service account with the service's `DJANGO_DATABASE_PATH`: without it, the command works on the development database in the checkout.
 - Account password rotation: `python manage.py rotate_credentials USERNAME`, or `--staff` for staff. Run interactively and store the generated credentials securely.
 - Backups: `scripts/backup_db.sh` with an explicit `DJANGO_DATABASE_PATH`, private `BACKUP_DIR` and optional positive `KEEP` (default 14). Uploaded files are separate: copy `DJANGO_MEDIA_ROOT` as well, for example with `rsync -a`.
 - The current export endpoints return the newest 500 room messages and 1000 authored account messages, with explicit truncation metadata. Account downloads also include room preferences, saved-message IDs and report metadata. For large histories, pagination remains available through the room history endpoint.

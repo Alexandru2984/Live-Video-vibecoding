@@ -81,6 +81,15 @@ jobs:
         env:
           DJANGO_TEST_DATABASE_PATH: ${{ runner.temp }}/concurrency.sqlite3
         run: python manage.py test chat.tests.test_concurrency
+      - name: The upload quota on PostgreSQL
+        if: matrix.python-version == '3.14'
+        env:
+          DJANGO_TEST_POSTGRES_HOST: 127.0.0.1
+        run: |
+          docker run -d --name quota-db -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.6-alpine
+          timeout 60 sh -c 'until docker exec quota-db pg_isready -h 127.0.0.1 -q; do sleep 1; done'
+          python -m pip install -q 'psycopg[binary]==3.3.11'
+          python manage.py test chat.tests.test_concurrency.UploadQuotaTests
       - name: Verify SQLite backup and missing-source handling
         if: matrix.python-version == '3.14'
         run: |
@@ -94,6 +103,15 @@ jobs:
           test ! -e "$RUNNER_TEMP/missing-source.sqlite3"
           gzip -t "$BACKUP_DIR"/db-*.sqlite3.gz
 
+
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: shellcheck scripts/*.sh
+      - name: Publish, refuse, roll back and interrupt releases of a separate service
+        run: sudo scripts/test_release.sh
 
   redis:
     runs-on: ubuntu-latest
