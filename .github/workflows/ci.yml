@@ -75,6 +75,10 @@ jobs:
           python manage.py collectstatic --noinput -v 0
       - name: Run tests
         run: python manage.py test --parallel auto
+      - name: Races on a SQLite file with production's locking
+        env:
+          DJANGO_TEST_DATABASE_PATH: ${{ runner.temp }}/concurrency.sqlite3
+        run: python manage.py test chat.tests.test_concurrency
       - name: Verify SQLite backup and missing-source handling
         if: matrix.python-version == '3.14'
         run: |
