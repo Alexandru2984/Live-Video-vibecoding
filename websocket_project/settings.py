@@ -275,7 +275,11 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 if not DEBUG and 'test' not in sys.argv:
     STORAGES = {
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
-        'staticfiles': {'BACKEND': 'chat.storage.ModuleStaticFilesStorage'},
+        'staticfiles': {
+            'BACKEND': 'chat.storage.ModuleStaticFilesStorage',
+            # The proxy and the service account read these; FILE_UPLOAD_PERMISSIONS is for private uploads.
+            'OPTIONS': {'file_permissions_mode': 0o644},
+        },
     }
 
 # Processed uploads live next to the database, outside the read-only checkout. They are

@@ -73,6 +73,8 @@ jobs:
           python manage.py check --deploy --fail-level WARNING
           python manage.py makemigrations --check --dry-run
           python manage.py collectstatic --noinput -v 0
+          # The proxy and the service account must be able to read what another account collected.
+          test -z "$(find staticfiles -type f ! -perm -044)"
       - name: Run tests
         run: python manage.py test --parallel auto
       - name: Races on a SQLite file with production's locking
