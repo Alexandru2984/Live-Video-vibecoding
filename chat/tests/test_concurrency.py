@@ -4,15 +4,21 @@ The normal test database lives in memory, where threads share one lock model tha
 production does not have. Run these with a file:
 
     DJANGO_TEST_DATABASE_PATH=/tmp/video-test.sqlite3 python manage.py test chat.tests.test_concurrency
+
+The upload quota also runs on PostgreSQL, with DJANGO_TEST_POSTGRES_HOST and psycopg.
 """
 
+import tempfile
 import threading
 from functools import partial
+from pathlib import Path
 
 import pyotp
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import Client, TransactionTestCase
+from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -50,14 +56,62 @@ def together(*calls):
     return results
 
 
-class ConcurrencyTests(TransactionTestCase):
+class RaceTestCase(TransactionTestCase):
     def setUp(self):
-        if connection.is_in_memory_db():
+        if connection.vendor == 'sqlite' and connection.is_in_memory_db():
             self.skipTest('needs DJANGO_TEST_DATABASE_PATH')
+        cache.clear()
         self.host = User.objects.create_user('host')
         self.players = [User.objects.create_user(f'player{n}') for n in range(WORKERS)]
         self.room = ChatRoom.objects.create(name='race', owner=self.host)
 
+
+class UploadQuotaTests(RaceTestCase):
+    """Also runs on PostgreSQL, so the limit does not depend on SQLite's single writer."""
+
+    SIZE = 1000
+
+    def setUp(self):
+        super().setUp()
+        media = tempfile.TemporaryDirectory()
+        self.addCleanup(media.cleanup)
+        self.media = Path(media.name)
+        overrides = override_settings(MEDIA_ROOT=self.media)
+        overrides.enable()
+        self.addCleanup(overrides.disable)
+
+    def upload(self, client):
+        voice = b'OggS' + b'\0' * (self.SIZE - 4)
+        return client.post(reverse('chat:room_upload', args=[self.room.name]), {
+            'kind': 'voice', 'duration': '3', 'file': SimpleUploadedFile('voice.ogg', voice),
+        }).status_code
+
+    def signed_in(self, user):
+        client = Client()
+        client.force_login(user)
+        return client
+
+    def test_parallel_uploads_stay_under_the_quota(self):
+        clients = [self.signed_in(self.host) for _ in range(WORKERS)]
+        # Room for three files and a half, of which one is stored already.
+        with override_settings(UPLOAD_QUOTA_BYTES=self.SIZE * 7 // 2):
+            self.assertEqual(self.upload(clients[0]), 200)
+            statuses = together(*(partial(self.upload, client) for client in clients))
+        self.assertEqual(sorted(statuses), [200] * 2 + [413] * (WORKERS - 2))
+        self.assertEqual(self.host.attachments.count(), 3)
+        self.assertEqual(self.room.messages.count(), 3)
+        files = [path for path in self.media.rglob('*') if path.is_file()]
+        self.assertEqual({path.name for path in files},
+                         set(self.host.attachments.values_list('key', flat=True)))
+
+    def test_each_account_has_its_own_quota(self):
+        clients = [self.signed_in(user) for user in self.players]
+        with override_settings(UPLOAD_QUOTA_BYTES=self.SIZE):
+            statuses = together(*(partial(self.upload, client) for client in clients))
+        self.assertEqual(statuses, [200] * WORKERS)
+
+
+class ConcurrencyTests(RaceTestCase):
     def new_game(self, kind=Game.Kind.XO):
         return create_game(self.room, self.host, kind).game
 
