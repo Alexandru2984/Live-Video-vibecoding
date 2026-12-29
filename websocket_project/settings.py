@@ -185,6 +185,10 @@ DATABASES = {
     }
 }
 
+# Tests use a database in memory, except the concurrency tests: they need a file, as in production.
+if os.environ.get('DJANGO_TEST_DATABASE_PATH'):
+    DATABASES['default']['TEST'] = {'NAME': os.environ['DJANGO_TEST_DATABASE_PATH']}
+
 # Channels configuration
 # Use Redis in production (survives restarts, scales across workers/processes).
 # Falls back to the in-memory layer for local dev when REDIS_URL is unset.
